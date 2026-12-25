@@ -1,0 +1,57 @@
+# Emyth · 桌面端
+
+Emyth 的 PC 客户端。**不复制数据、不做双库合并**：会话、模型、记忆、心潮都还在你手机上跑，桌面端只是第二个客户端，通过手机内置的 Web API 读写同一份数据。
+
+这个选择来自对手机端的实测：`WebApiModule.kt:142-186` 已经暴露 `/api`（JWT 或密码两种鉴权），`ConversationRoutes.kt:241` 能远程发消息、`:132` 有 SSE 失效流。桌面端因此只需要一个壳 + 一套界面，不需要新的同步协议。
+
+## 当前范围（v1）
+
+- 连接手机（地址 + 访问密码换 JWT），断线可见
+- 会话列表 / 标题搜索 / SSE 自动刷新
+- 打开会话、渲染节点树（按 `selectIndex` 取当前分支）、发消息、生成中轮询
+- 心潮面板：`/v1/now` 此刻 + `/v1/drives` 十二驱力
+- 银调衬线排版，无圆角、无阴影、只用发丝线分隔
+
+**刻意不做**（按决定砍掉或属 Android 专属）：健康/Gadgetbridge 数据、悬浮球、灵动岛、无障碍触发、语音通话、工作台、本地音乐播放、雾室环境音（ExoPlayer 无桌面等价物，后续用 Web Audio 单独补）。
+
+## 运行
+
+```bash
+npm install
+npm run build
+npm start          # 打包后的渲染层 + Electron 主进程
+# 或开发时：
+npm run dev:web    # 浏览器预览（会撞 CORS，仅看布局）
+EMYTH_DEV=1 npm run electron
+```
+
+手机侧准备：设置里打开「Web 服务器」，记下端口（默认 8080）；两端在同一局域网；如需鉴权在设置里设访问密码。
+
+## 为什么网络请求走主进程
+
+手机端 Ktor 服务**没有开 CORS**，渲染进程直接 `fetch` 会被浏览器拦。所以 `electron/main.cjs` 提供两个 IPC：
+
+- `emyth:request` —— 单次 GET/POST/DELETE，透传状态码
+- `emyth:sse:start` —— 主进程读 SSE 流并解析，逐事件推回渲染进程
+
+`src/api.ts` 里保留了一条浏览器 `fetch` 兜底分支，只为开发时看布局。
+
+## 目录
+
+```
+electron/main.cjs     主进程：窗口 + HTTP/SSE 代理
+electron/preload.cjs  contextBridge 暴露 emyth
+src/api.ts            手机 API + 心潮 API 客户端
+src/types.ts          与 WebDto.kt 对应的类型
+src/md.tsx            极简 markdown 渲染（零依赖）
+src/App.tsx           连接页 / 会话列表 / 聊天 / 心潮三栏
+src/styles.css        银调衬线视觉
+```
+
+## 下一步（按依赖顺序）
+
+1. 真机验证：手机 API 的路径与 DTO 是否与 `WebDto.kt` 完全一致（本轮是按源码契约写的，未实测）
+2. 消息流式体验：现在靠 1.2s 轮询，可换成手机端 SSE 增量（需要手机侧新增按会话的流式端点）
+3. 设置页：把模型、助手、记忆搬到桌面可读可改
+4. 打包：`electron-builder` 出 dmg / exe / AppImage
+5. 真源迁移：把手机端这套 API 抽成 `:core-api` 纯 JVM 模块，跑在常驻服务上，桌面端不再依赖手机在线

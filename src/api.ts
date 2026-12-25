@@ -1,0 +1,152 @@
+import type { Conn, Conversation, ConversationListItem, Drive, Now, Paged, Part } from './types'
+
+type Req = { url: string; method?: string; headers?: Record<string, string>; body?: string | null }
+type Res = { ok: boolean; status: number; text: string; error?: string }
+
+declare global {
+  interface Window {
+    emyth?: {
+      boot?: { phoneBase: string; password: string; xBase: string; xToken: string }
+      request: (p: Req) => Promise<Res>
+      sseStart: (p: { id: string; url: string; headers?: Record<string, string> }) => Promise<{ ok: boolean }>
+      sseStop: (p: { id: string }) => Promise<{ ok: boolean }>
+      onSse: (h: (m: { id: string; kind: string; event?: string; data?: string; status?: number }) => void) => () => void
+    }
+  }
+}
+
+// 浏览器直连只在开发时兜底；正式桌面端一律走主进程，绕开手机 API 没有 CORS 的问题
+async function raw(req: Req): Promise<Res> {
+  if (window.emyth) return window.emyth.request(req)
+  try {
+    const r = await fetch(req.url, {
+      method: req.method ?? 'GET',
+      headers: req.headers,
+      body: req.body ?? undefined,
+    })
+    return { ok: true, status: r.status, text: await r.text() }
+  } catch (e) {
+    return { ok: false, status: 0, text: '', error: String(e) }
+  }
+}
+
+export function normalizeBase(input: string): string {
+  const t = input.trim()
+  if (!t) return ''
+  const withScheme = /^http(s)?:\/\//i.test(t) ? t : `http://${t}`
+  return withScheme.replace(/\/+$/, '')
+}
+
+export function authHeaders(token: string | null): Record<string, string> {
+  return token ? { Authorization: `Bearer ${token}` } : {}
+}
+
+/** 用访问密码换 JWT；服务端没开 JWT 时返回 null 表示"无令牌可用但也许能直连" */
+export async function fetchToken(base: string, password: string): Promise<string | null> {
+  if (!password.trim()) return null
+  const r = await raw({
+    url: `${base}/api/auth/token`,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password }),
+  })
+  if (r.status !== 200) return null
+  try {
+    const j = JSON.parse(r.text) as { token?: string }
+    return j.token ?? null
+  } catch {
+    return null
+  }
+}
+
+async function getJson<T>(conn: Conn, path: string): Promise<T> {
+  const r = await raw({ url: `${conn.base}${path}`, headers: authHeaders(conn.token) })
+  if (r.status !== 200) throw new Error(`HTTP ${r.status} ${path}`)
+  return JSON.parse(r.text) as T
+}
+
+export async function probe(conn: Conn): Promise<{ ok: boolean; note: string }> {
+  const r = await raw({ url: `${conn.base}/api/conversations`, headers: authHeaders(conn.token) })
+  if (r.status === 200) return { ok: true, note: '已连上手机端' }
+  if (r.status === 401) return { ok: false, note: '令牌被拒：检查访问密码 / JWT 开关' }
+  if (r.status === 0) return { ok: false, note: '连不上：确认同一局域网、手机 Web 服务器已开启' }
+  return { ok: false, note: `服务返回 ${r.status}` }
+}
+
+export function listConversations(conn: Conn, offset = 0, limit = 30, query = '') {
+  const q = new URLSearchParams({ offset: String(offset), limit: String(limit) })
+  if (query.trim()) q.set('query', query.trim())
+  return getJson<Paged<ConversationListItem>>(conn, `/api/conversations/paged?${q}`)
+}
+
+export function getConversation(conn: Conn, id: string) {
+  return getJson<Conversation>(conn, `/api/conversations/${id}`)
+}
+
+export async function sendText(conn: Conn, id: string, text: string): Promise<boolean> {
+  const parts: Part[] = [{ type: 'text', text }]
+  const r = await raw({
+    url: `${conn.base}/api/conversations/${id}/messages`,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders(conn.token) },
+    body: JSON.stringify({ parts }),
+  })
+  return r.status === 202 || r.status === 200
+}
+
+export async function deleteConversation(conn: Conn, id: string): Promise<boolean> {
+  const r = await raw({
+    url: `${conn.base}/api/conversations/${id}`,
+    method: 'DELETE',
+    headers: authHeaders(conn.token),
+  })
+  return r.status === 204 || r.status === 200
+}
+
+/** SSE：会话列表失效信号。事件名是 invalidate（ConversationRoutes.kt:159） */
+export function watchInvalidate(
+  conn: Conn,
+  onEvent: () => void,
+  onState: (s: 'open' | 'closed' | 'error') => void,
+): () => void {
+  const id = `invalidate-${Math.random().toString(36).slice(2)}`
+  if (window.emyth) {
+    const off = window.emyth.onSse((m) => {
+      if (m.id !== id) return
+      if (m.kind === 'event' && m.event === 'invalidate') onEvent()
+      else if (m.kind === 'closed') onState('closed')
+      else if (m.kind === 'error') onState('error')
+    })
+    window.emyth.sseStart({ id, url: `${conn.base}/api/conversations/stream`, headers: authHeaders(conn.token) })
+    onState('open')
+    return () => {
+      off()
+      window.emyth?.sseStop({ id })
+    }
+  }
+  onState('error')
+  return () => {}
+}
+
+// ——— 心潮（独立服务，默认 18110，Bearer 令牌与服务端 SERVICE_TOKEN 一致）———
+
+export async function xinchaoNow(base: string, token: string): Promise<Now | null> {
+  const r = await raw({ url: `${normalizeBase(base)}/v1/now`, headers: authHeaders(token) })
+  if (r.status !== 200) return null
+  try {
+    return JSON.parse(r.text) as Now
+  } catch {
+    return null
+  }
+}
+
+export async function xinchaoDrives(base: string, token: string): Promise<Drive[]> {
+  const r = await raw({ url: `${normalizeBase(base)}/v1/drives`, headers: authHeaders(token) })
+  if (r.status !== 200) return []
+  try {
+    const j = JSON.parse(r.text) as { drives?: Drive[] }
+    return j.drives ?? []
+  } catch {
+    return []
+  }
+}

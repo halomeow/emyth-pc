@@ -1,0 +1,430 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  authHeaders,
+  deleteConversation,
+  fetchToken,
+  getConversation,
+  listConversations,
+  normalizeBase,
+  probe,
+  sendText,
+  watchInvalidate,
+  xinchaoDrives,
+  xinchaoNow,
+} from './api'
+import type { Conn, Conversation, ConversationListItem, Drive, Now } from './types'
+import { Markdown } from './md'
+
+type Saved = {
+  phoneBase: string
+  password: string
+  xBase: string
+  xToken: string
+}
+
+const STORE_KEY = 'emyth-pc.settings.v1'
+
+function loadSaved(): Saved {
+  try {
+    const raw = localStorage.getItem(STORE_KEY)
+    if (raw) return { phoneBase: '', password: '', xBase: 'http://127.0.0.1:18110', xToken: '', ...JSON.parse(raw) }
+  } catch {
+    /* 忽略坏数据 */
+  }
+  return { phoneBase: '', password: '', xBase: 'http://127.0.0.1:18110', xToken: '' }
+}
+
+function rel(ts: number) {
+  const d = Date.now() - ts
+  const m = Math.floor(d / 60000)
+  if (m < 1) return '刚刚'
+  if (m < 60) return `${m} 分钟`
+  const h = Math.floor(m / 60)
+  if (h < 24) return `${h} 小时`
+  const day = Math.floor(h / 24)
+  if (day < 30) return `${day} 天`
+  return new Date(ts).toLocaleDateString('zh-CN')
+}
+
+function initialSaved(): Saved {
+  const base = loadSaved()
+  const boot = window.emyth?.boot
+  if (boot?.phoneBase) {
+    return {
+      phoneBase: boot.phoneBase,
+      password: boot.password || base.password,
+      xBase: boot.xBase || base.xBase,
+      xToken: boot.xToken || base.xToken,
+    }
+  }
+  return base
+}
+
+export default function App() {
+  const [saved, setSaved] = useState<Saved>(initialSaved)
+  const [conn, setConn] = useState<Conn | null>(null)
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [items, setItems] = useState<ConversationListItem[]>([])
+  const [query, setQuery] = useState('')
+  const [activeId, setActiveId] = useState<string | null>(null)
+  const [conv, setConv] = useState<Conversation | null>(null)
+  const [draft, setDraft] = useState('')
+  const [sending, setSending] = useState(false)
+  const [live, setLive] = useState<'open' | 'closed' | 'error' | 'idle'>('idle')
+  const [now, setNow] = useState<Now | null>(null)
+  const [drives, setDrives] = useState<Drive[]>([])
+  const pollRef = useRef<number | null>(null)
+
+  const persist = useCallback((next: Saved) => {
+    setSaved(next)
+    localStorage.setItem(STORE_KEY, JSON.stringify(next))
+  }, [])
+
+  const connect = useCallback(
+    async (s: Saved) => {
+      const base = normalizeBase(s.phoneBase)
+      if (!base) {
+        setNote('先填手机地址，例如 192.168.1.23:8080')
+        return
+      }
+      setBusy(true)
+      setNote('正在连接…')
+      const token = await fetchToken(base, s.password)
+      const c: Conn = { base, token }
+      const p = await probe(c)
+      setBusy(false)
+      if (!p.ok) {
+        setNote(p.note)
+        setConn(null)
+        return
+      }
+      setConn(c)
+      setNote(p.note)
+      const page = await listConversations(c)
+      setItems(page.items)
+      console.log(`[emyth] connected ${base} conversations=${page.items.length}`)
+      const first = page.items[0]
+      if (first) {
+        setActiveId(first.id)
+      }
+    },
+    [],
+  )
+
+  // 首次进入自动连上次的地址
+  useEffect(() => {
+    if (saved.phoneBase) void connect(saved)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const refreshList = useCallback(
+    async (q = query) => {
+      if (!conn) return
+      try {
+        const page = await listConversations(conn, 0, 30, q)
+        setItems(page.items)
+      } catch {
+        /* 列表刷新失败不打扰 */
+      }
+    },
+    [conn, query],
+  )
+
+  // 列表失效信号：手机端每次会话内容变化都会推 invalidate
+  useEffect(() => {
+    if (!conn) return
+    const off = watchInvalidate(
+      conn,
+      () => {
+        void refreshList()
+      },
+      (s) => setLive(s),
+    )
+    return off
+  }, [conn, refreshList])
+
+  const loadConv = useCallback(
+    async (id: string) => {
+      if (!conn) return
+      try {
+        const c = await getConversation(conn, id)
+        setConv(c)
+        console.log(`[emyth] conv ${c.id} nodes=${c.messages.length}`)
+      } catch {
+        setConv(null)
+      }
+    },
+    [conn],
+  )
+
+  useEffect(() => {
+    if (activeId) void loadConv(activeId)
+    else setConv(null)
+  }, [activeId, loadConv])
+
+  // 发送后：手机在算，轮询直到 isGenerating 落回 false
+  const pollUntilDone = useCallback(
+    (id: string) => {
+      if (pollRef.current) window.clearInterval(pollRef.current)
+      let ticks = 0
+      pollRef.current = window.setInterval(async () => {
+        ticks++
+        if (!conn) return
+        const c = await getConversation(conn, id).catch(() => null)
+        if (c) {
+          setConv(c)
+          if (!c.isGenerating) {
+            window.clearInterval(pollRef.current!)
+            pollRef.current = null
+            setSending(false)
+          }
+        }
+        if (ticks > 120) {
+          window.clearInterval(pollRef.current!)
+          pollRef.current = null
+          setSending(false)
+        }
+      }, 1200)
+    },
+    [conn],
+  )
+
+  useEffect(() => () => {
+    if (pollRef.current) window.clearInterval(pollRef.current)
+  }, [])
+
+  const doSend = useCallback(async () => {
+    if (!conn || !activeId || !draft.trim() || sending) return
+    const text = draft.trim()
+    setDraft('')
+    setSending(true)
+    const ok = await sendText(conn, activeId, text)
+    if (!ok) {
+      setSending(false)
+      setNote('发送被拒：检查连接或令牌')
+      return
+    }
+    pollUntilDone(activeId)
+  }, [conn, activeId, draft, sending, pollUntilDone])
+
+  // 心潮：独立服务，单独地址与令牌
+  const pullXinchao = useCallback(async () => {
+    if (!saved.xBase || !saved.xToken) return
+    const [n, d] = await Promise.all([xinchaoNow(saved.xBase, saved.xToken), xinchaoDrives(saved.xBase, saved.xToken)])
+    console.log(`[emyth] xinchao now=${n ? 'ok' : 'fail'} drives=${d.length}`)
+    if (n) setNow(n)
+    if (d.length) setDrives(d)
+  }, [saved.xBase, saved.xToken])
+
+  useEffect(() => {
+    if (!conn) return
+    void pullXinchao()
+    const t = window.setInterval(() => void pullXinchao(), 30000)
+    return () => window.clearInterval(t)
+  }, [conn, pullXinchao])
+
+  const rows = useMemo(() => {
+    if (!conv) return []
+    return conv.messages
+      .map((node) => {
+        const msg = node.messages[node.selectIndex] ?? node.messages[node.messages.length - 1]
+        return msg ? { nodeId: node.id, msg } : null
+      })
+      .filter(Boolean) as { nodeId: string; msg: Conversation['messages'][number]['messages'][number] }[]
+  }, [conv])
+
+  if (!conn) {
+    return (
+      <div className="connect">
+        <div className="connect-card">
+          <div className="wordmark">Emyth</div>
+          <div className="tagline">桌面端不复制数据，只连你自己的手机。</div>
+          <label className="field">
+            <span>手机地址</span>
+            <input
+              value={saved.phoneBase}
+              placeholder="192.168.1.23:8080"
+              onChange={(e) => persist({ ...saved, phoneBase: e.target.value })}
+            />
+          </label>
+          <label className="field">
+            <span>访问密码（手机端开了 JWT 才需要）</span>
+            <input
+              type="password"
+              value={saved.password}
+              placeholder="留空表示未设密码"
+              onChange={(e) => persist({ ...saved, password: e.target.value })}
+            />
+          </label>
+          <label className="field">
+            <span>心潮地址</span>
+            <input
+              value={saved.xBase}
+              placeholder="http://192.168.1.23:18110"
+              onChange={(e) => persist({ ...saved, xBase: e.target.value })}
+            />
+          </label>
+          <label className="field">
+            <span>心潮令牌</span>
+            <input
+              value={saved.xToken}
+              placeholder="与服务端 SERVICE_TOKEN 相同"
+              onChange={(e) => persist({ ...saved, xToken: e.target.value })}
+            />
+          </label>
+          <button className="primary" disabled={busy} onClick={() => void connect(saved)}>
+            {busy ? '连接中…' : '连接'}
+          </button>
+          {note ? <div className="hint">{note}</div> : null}
+          <div className="foot">
+            手机端需打开「Web 服务器」；两端同一局域网。健康、浮窗、灵动岛、语音这些 Android 专属能力不在桌面端。
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="shell">
+      <aside className="side">
+        <div className="side-head">
+          <span className="wordmark small">Emyth</span>
+          <span className={`dot ${live}`} title={live} />
+        </div>
+        <input
+          className="search"
+          value={query}
+          placeholder="搜索标题"
+          onChange={(e) => {
+            setQuery(e.target.value)
+            void refreshList(e.target.value)
+          }}
+        />
+        <div className="list">
+          {items.map((it) => (
+            <button
+              key={it.id}
+              className={`row ${it.id === activeId ? 'on' : ''}`}
+              onClick={() => setActiveId(it.id)}
+            >
+              <span className="row-title">{it.title || '未命名'}</span>
+              <span className="row-meta">
+                {it.isGenerating ? '正在写…' : rel(it.updateAt)}
+                {it.isPinned ? ' · 钉' : ''}
+              </span>
+            </button>
+          ))}
+          {!items.length ? <div className="empty">手机端还没有会话</div> : null}
+        </div>
+        {note && !note.startsWith('已连上') ? <div className="hint side-note">{note}</div> : null}
+        <div className="side-foot">
+          <button
+            className="ghost"
+            onClick={() => {
+              setConn(null)
+              setNote('')
+            }}
+          >
+            连接设置
+          </button>
+          {activeId ? (
+            <button
+              className="ghost"
+              onClick={async () => {
+                if (!window.confirm('删除这段会话？手机端会一起删。')) return
+                await deleteConversation(conn, activeId)
+                setActiveId(null)
+                setConv(null)
+                void refreshList()
+              }}
+            >
+              删除
+            </button>
+          ) : null}
+        </div>
+      </aside>
+
+      <main className="main">
+        {conv ? (
+          <>
+            <header className="chat-head">
+              <div className="title">{conv.title || '未命名'}</div>
+              <div className="sub">
+                {conv.isGenerating ? '正在生成' : `${rows.length} 段`} · 手机端计算
+              </div>
+            </header>
+            <div className="thread">
+              {rows.map(({ nodeId, msg }) => (
+                <article key={nodeId} className={`msg ${msg.role}`}>
+                  <div className="who">{msg.role === 'user' ? '你' : msg.role === 'assistant' ? '她' : msg.role}</div>
+                  <div className="body">
+                    {msg.parts.map((p, i) => {
+                      if (p.type === 'text') return <Markdown key={i} text={String(p.text ?? '')} />
+                      if (p.type === 'image' && p.url)
+                        return <img key={i} className="part-img" src={String(p.url)} alt="" />
+                      if (p.type === 'reasoning')
+                        return (
+                          <details key={i} className="reason">
+                            <summary>她的思考</summary>
+                            <Markdown text={String((p as { text?: string }).text ?? '')} />
+                          </details>
+                        )
+                      return null
+                    })}
+                  </div>
+                </article>
+              ))}
+            </div>
+            <div className="composer">
+              <textarea
+                value={draft}
+                placeholder="写点什么…（Enter 发送，Shift+Enter 换行）"
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault()
+                    void doSend()
+                  }
+                }}
+              />
+              <button className="primary" disabled={sending || !draft.trim()} onClick={() => void doSend()}>
+                {sending ? '等她说…' : '寄出'}
+              </button>
+            </div>
+          </>
+        ) : (
+          <div className="blank">
+            <div className="blank-word">选一段会话</div>
+            <div className="blank-sub">左边列表来自你手机上的 Emyth</div>
+          </div>
+        )}
+      </main>
+
+      <aside className="river">
+        <div className="river-head">心潮</div>
+        {now ? (
+          <div className="now">{now.text}</div>
+        ) : (
+          <div className="river-empty">连不上心潮，检查地址与令牌</div>
+        )}
+        <div className="drives">
+          {drives.map((d) => (
+            <div className="drive" key={d.key}>
+              <div className="drive-top">
+                <span className="drive-name">{d.name}</span>
+                <span className="drive-lv">{Math.round((d.level ?? 0) * 100)}</span>
+              </div>
+              <div className="bar">
+                <div
+                  className={`fill ${d.satisfied ? 'sat' : ''}`}
+                  style={{ width: `${Math.min(100, Math.max(0, (d.level ?? 0) * 100))}%` }}
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      </aside>
+    </div>
+  )
+}

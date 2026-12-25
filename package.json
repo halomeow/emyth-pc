@@ -1,0 +1,26 @@
+{
+  "name": "emyth-pc",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Emyth 桌面版：单真源多客户端，聊天与心潮跑在手机上，PC 只做客户端",
+  "type": "module",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev:web": "vite",
+    "build": "vite build",
+    "electron": "electron .",
+    "start": "npm run build && electron ."
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^33.2.0",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.11"
+  }
+}
