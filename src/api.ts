@@ -6,7 +6,7 @@ type Res = { ok: boolean; status: number; text: string; error?: string }
 declare global {
   interface Window {
     emyth?: {
-      boot?: { phoneBase: string; password: string; xBase: string; xToken: string }
+      boot?: { phoneBase: string; password: string; xBase: string; xToken: string; pair?: string }
       request: (p: Req) => Promise<Res>
       importData?: {
         pick: () => Promise<{ ok: boolean; canceled?: boolean; path?: string }>

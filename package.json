@@ -9,7 +9,9 @@
     "dev:web": "vite",
     "build": "vite build",
     "electron": "electron .",
-    "start": "npm run build && electron ."
+    "start": "npm run build && electron .",
+    "test:pairing": "node scripts/test-pairing.mjs",
+    "pair-code": "node scripts/make-pair-code.mjs"
   },
   "dependencies": {
     "adm-zip": "^0.6.1",

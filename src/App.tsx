@@ -15,6 +15,7 @@ import {
 } from './api'
 import type { Conn, Conversation, ConversationListItem, Drive, ImportStats, Now } from './types'
 import { Markdown } from './md'
+import { parsePair } from './pairing'
 
 type Saved = {
   phoneBase: string
@@ -81,18 +82,19 @@ export default function App() {
   const modeRef = useRef<'live' | 'offline'>('live')
   const [imported, setImported] = useState<{ importedAt: number; stats: ImportStats; source: string } | null>(null)
   const [importBusy, setImportBusy] = useState(false)
+  const [pairCode, setPairCode] = useState('')
 
   const persist = useCallback((next: Saved) => {
     setSaved(next)
     localStorage.setItem(STORE_KEY, JSON.stringify(next))
   }, [])
 
-  const connect = useCallback(
-    async (s: Saved) => {
-      const base = normalizeBase(s.phoneBase)
+  const connectAt = useCallback(
+    async (s: Saved, rawBase: string) => {
+      const base = normalizeBase(rawBase)
       if (!base) {
         setNote('先填手机地址，例如 192.168.1.23:8080')
-        return
+        return false
       }
       setBusy(true)
       setNote('正在连接…')
@@ -101,9 +103,9 @@ export default function App() {
       const p = await probe(c)
       setBusy(false)
       if (!p.ok) {
-        setNote(p.note)
+        setNote(`${base}：${p.note}`)
         setConn(null)
-        return
+        return false
       }
       setConn(c)
       setNote(p.note)
@@ -114,23 +116,62 @@ export default function App() {
       if (first) {
         setActiveId(first.id)
       }
+      return true
     },
     [],
   )
 
+  const connect = useCallback((s: Saved) => connectAt(s, s.phoneBase), [connectAt])
+
+  // 粘贴连接码：逐个地址试，第一个通的就用它，并把口令存进设置
+  const pairIn = useRef('')
+  const [pairNote, setPairNote] = useState('')
+  const connectByCode = useCallback(
+    async (code: string) => {
+      const r = parsePair(code)
+      if (!r.ok) {
+        setPairNote(r.error)
+        return false
+      }
+      setPairNote(`连接码有效，${r.name ? `${r.name} · ` : ''}有效期到 ${new Date(r.expiresAt).toLocaleTimeString('zh-CN')}`)
+      const next: Saved = { ...saved, password: r.password }
+      persist(next)
+      for (const endpoint of r.endpoints) {
+        const done = await connectAt(next, endpoint)
+        if (done) {
+          if (modeRef.current === 'offline') {
+            modeRef.current = 'live'
+            setMode('live')
+          }
+          setPairNote(`已连上 ${endpoint}`)
+          return true
+        }
+      }
+      setPairNote('连接码有效，但每个地址都连不上：确认同一 WiFi、手机端 Web 服务器在运行')
+      return false
+    },
+    [saved, persist, connectAt],
+  )
+
   // 首次进入：先读有没有导入过手机备份；没有手机地址时直接进离线
   useEffect(() => {
+    const bootPair = window.emyth?.boot?.pair
     void (async () => {
       const st = await offline.state()
       if (st.exists && st.stats && st.importedAt) {
         setImported({ importedAt: st.importedAt, stats: st.stats, source: st.source ?? '' })
-        if (!saved.phoneBase) {
+        if (!saved.phoneBase && !bootPair) {
           modeRef.current = 'offline'
           setMode('offline')
           const r = await offline.list()
           setItems(r.items)
           setActiveId(r.items[0]?.id ?? null)
         }
+      }
+      if (bootPair) {
+        setPairCode(bootPair)
+        void connectByCode(bootPair)
+        return
       }
       if (saved.phoneBase) void connect(saved)
     })()
@@ -332,6 +373,22 @@ export default function App() {
           <div className="wordmark">Emyth</div>
           <div className="tagline">桌面端不复制数据，只连你自己的手机。</div>
           <label className="field">
+            <span>连接码（手机端「Web 服务器 → 连接电脑」里复制的 emyth://pair/… ）</span>
+            <input
+              value={pairCode}
+              placeholder="emyth://pair/v1/…"
+              onChange={(e) => setPairCode(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void connectByCode(pairCode)
+              }}
+            />
+          </label>
+          <button className="primary" disabled={busy || !pairCode.trim()} onClick={() => void connectByCode(pairCode)}>
+            {busy ? '连接中…' : '用连接码连接'}
+          </button>
+          {pairNote ? <div className="hint">{pairNote}</div> : null}
+          <div className="split">或者手动填写</div>
+          <label className="field">
             <span>手机地址</span>
             <input
               value={saved.phoneBase}
@@ -364,8 +421,8 @@ export default function App() {
               onChange={(e) => persist({ ...saved, xToken: e.target.value })}
             />
           </label>
-          <button className="primary" disabled={busy} onClick={() => void connect(saved)}>
-            {busy ? '连接中…' : '连接'}
+          <button className="ghost" disabled={busy} onClick={() => void connect(saved)}>
+            {busy ? '连接中…' : '手动连接'}
           </button>
           {note ? <div className="hint">{note}</div> : null}
           {offline.available() ? (

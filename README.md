@@ -54,6 +54,14 @@ EMYTH_DEV=1 npm run electron
 
 手机侧准备：设置里打开「Web 服务器」，记下端口（默认 8080）；两端在同一局域网；如需鉴权在设置里设访问密码。
 
+## 连接码（手机 → 电脑）
+
+连接页第一格是「连接码」：手机端显示一段 `emyth://pair/v1/…`，电脑端粘贴即可，不用记 IP、不用手输口令。格式是前缀 + base64url(JSON)，字段与约束见 [docs/pairing-code.md](docs/pairing-code.md)；口令随码一次性、10 分钟过期，换 JWT 后作废。
+
+- 解析在 `src/pairing.ts`（无依赖，base64/zlib 都是平台内置），断言 `npm run test:pairing`（18 条）
+- 手工生成一段码：`npm run pair-code -- 192.168.1.23:8080 4f7a2c 600`
+- 手机端那半截（设置 → Web 服务器 →「连接电脑」）还没做，等下次打包一起带
+
 ## 为什么网络请求走主进程
 
 手机端 Ktor 服务**没有开 CORS**，渲染进程直接 `fetch` 会被浏览器拦。所以 `electron/main.cjs` 提供两个 IPC：

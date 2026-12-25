@@ -6,6 +6,7 @@ const boot = {
   password: process.env.EMYTH_PASSWORD || '',
   xBase: process.env.EMYTH_X || '',
   xToken: process.env.EMYTH_X_TOKEN || '',
+  pair: process.env.EMYTH_PAIR || '',
 }
 
 contextBridge.exposeInMainWorld('emyth', {
