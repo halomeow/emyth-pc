@@ -11,8 +11,9 @@ import {
   watchInvalidate,
   xinchaoDrives,
   xinchaoNow,
+  offline,
 } from './api'
-import type { Conn, Conversation, ConversationListItem, Drive, Now } from './types'
+import type { Conn, Conversation, ConversationListItem, Drive, ImportStats, Now } from './types'
 import { Markdown } from './md'
 
 type Saved = {
@@ -75,6 +76,10 @@ export default function App() {
   const [now, setNow] = useState<Now | null>(null)
   const [drives, setDrives] = useState<Drive[]>([])
   const pollRef = useRef<number | null>(null)
+  const [mode, setMode] = useState<'live' | 'offline'>('live')
+  const modeRef = useRef<'live' | 'offline'>('live')
+  const [imported, setImported] = useState<{ importedAt: number; stats: ImportStats; source: string } | null>(null)
+  const [importBusy, setImportBusy] = useState(false)
 
   const persist = useCallback((next: Saved) => {
     setSaved(next)
@@ -112,14 +117,58 @@ export default function App() {
     [],
   )
 
-  // 首次进入自动连上次的地址
+  // 首次进入：先读有没有导入过手机备份；没有手机地址时直接进离线
   useEffect(() => {
-    if (saved.phoneBase) void connect(saved)
+    void (async () => {
+      const st = await offline.state()
+      if (st.exists && st.stats && st.importedAt) {
+        setImported({ importedAt: st.importedAt, stats: st.stats, source: st.source ?? '' })
+        if (!saved.phoneBase) {
+          modeRef.current = 'offline'
+          setMode('offline')
+          const r = await offline.list()
+          setItems(r.items)
+          setActiveId(r.items[0]?.id ?? null)
+        }
+      }
+      if (saved.phoneBase) void connect(saved)
+    })()
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // 导入手机端备份包（zip：settings.json + rikka_hub.db）
+  const runImport = useCallback(async () => {
+    const p = await offline.pick()
+    if (!p.ok || !p.path) return
+    setImportBusy(true)
+    const r = await offline.run(p.path)
+    setImportBusy(false)
+    if (!r.ok) {
+      setNote(r.error ?? '导入失败')
+      return
+    }
+    const st = await offline.state()
+    if (st.exists && st.stats && st.importedAt) {
+      setImported({ importedAt: st.importedAt, stats: st.stats, source: st.source ?? '' })
+    }
+    modeRef.current = 'offline'
+    setMode('offline')
+    const list = await offline.list()
+    setItems(list.items)
+    setActiveId(list.items[0]?.id ?? null)
+    setConv(null)
+    setNote(`已导入 ${r.stats?.conversations ?? 0} 段 / ${r.stats?.messages ?? 0} 条消息`)
+    console.log(`[emyth] imported conv=${r.stats?.conversations} msg=${r.stats?.messages}`)
   }, [])
 
   const refreshList = useCallback(
     async (q = query) => {
+      if (modeRef.current === 'offline') {
+        const r = await offline.list()
+        const kw = q.trim()
+        setItems(kw ? r.items.filter((i) => (i.title || '').includes(kw)) : r.items)
+        return
+      }
       if (!conn) return
       try {
         const page = await listConversations(conn, 0, 30, q)
@@ -129,6 +178,24 @@ export default function App() {
       }
     },
     [conn, query],
+  )
+
+  const switchMode = useCallback(
+    async (m: 'live' | 'offline') => {
+      if (m === 'offline' && !imported) return
+      modeRef.current = m
+      setMode(m)
+      setConv(null)
+      if (m === 'offline') {
+        const r = await offline.list()
+        setItems(r.items)
+        setActiveId(r.items[0]?.id ?? null)
+      } else {
+        setActiveId(null)
+        if (conn) await refreshList()
+      }
+    },
+    [conn, imported, refreshList],
   )
 
   // 列表失效信号：手机端每次会话内容变化都会推 invalidate
@@ -146,6 +213,14 @@ export default function App() {
 
   const loadConv = useCallback(
     async (id: string) => {
+      if (modeRef.current === 'offline') {
+        const r = await offline.get(id)
+        setConv(r.ok && r.conversation ? r.conversation : null)
+        if (r.ok && r.conversation) {
+          console.log(`[emyth] offline conv ${r.conversation.id} nodes=${r.conversation.messages.length}`)
+        }
+        return
+      }
       if (!conn) return
       try {
         const c = await getConversation(conn, id)
@@ -234,7 +309,7 @@ export default function App() {
       .filter(Boolean) as { nodeId: string; msg: Conversation['messages'][number]['messages'][number] }[]
   }, [conv])
 
-  if (!conn) {
+  if (!conn && mode === 'live') {
     return (
       <div className="connect">
         <div className="connect-card">
@@ -277,6 +352,24 @@ export default function App() {
             {busy ? '连接中…' : '连接'}
           </button>
           {note ? <div className="hint">{note}</div> : null}
+          {offline.available() ? (
+            <div className="alt">
+              <div className="alt-title">或者，先导入手机备份离线看</div>
+              <div className="alt-sub">
+                手机端「设置 → 备份」导出包含数据库的 zip，这里直接读里面的 rikka_hub.db。
+              </div>
+              <div className="alt-row">
+                <button className="ghost" disabled={importBusy} onClick={() => void runImport()}>
+                  {importBusy ? '导入中…' : imported ? '换一个备份包' : '导入手机数据'}
+                </button>
+                {imported ? (
+                  <button className="ghost" onClick={() => void switchMode('offline')}>
+                    进入离线 · {imported.stats.conversations} 段
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
           <div className="foot">
             手机端需打开「Web 服务器」；两端同一局域网。健康、浮窗、灵动岛、语音这些 Android 专属能力不在桌面端。
           </div>
@@ -290,7 +383,20 @@ export default function App() {
       <aside className="side">
         <div className="side-head">
           <span className="wordmark small">Emyth</span>
-          <span className={`dot ${live}`} title={live} />
+          <span className={`dot ${mode === 'offline' ? 'closed' : live}`} title={mode === 'offline' ? '离线' : live} />
+        </div>
+        <div className="modes">
+          <button className={`mode ${mode === 'live' ? 'on' : ''}`} onClick={() => void switchMode('live')}>
+            在线
+          </button>
+          <button
+            className={`mode ${mode === 'offline' ? 'on' : ''}`}
+            disabled={!imported}
+            title={imported ? `导入于 ${new Date(imported.importedAt).toLocaleString('zh-CN')}` : '还没有导入备份包'}
+            onClick={() => void switchMode('offline')}
+          >
+            离线{imported ? `·${imported.stats.conversations}` : ''}
+          </button>
         </div>
         <input
           className="search"
@@ -315,7 +421,9 @@ export default function App() {
               </span>
             </button>
           ))}
-          {!items.length ? <div className="empty">手机端还没有会话</div> : null}
+          {!items.length ? (
+            <div className="empty">{mode === 'offline' ? '这份备份里没有会话' : '手机端还没有会话'}</div>
+          ) : null}
         </div>
         {note && !note.startsWith('已连上') ? <div className="hint side-note">{note}</div> : null}
         <div className="side-foot">
@@ -326,12 +434,18 @@ export default function App() {
               setNote('')
             }}
           >
-            连接设置
+            {mode === 'offline' ? '返回在线' : '连接设置'}
           </button>
-          {activeId ? (
+          {offline.available() ? (
+            <button className="ghost" disabled={importBusy} onClick={() => void runImport()}>
+              {importBusy ? '导入中…' : '导入数据'}
+            </button>
+          ) : null}
+          {activeId && mode === 'live' ? (
             <button
               className="ghost"
               onClick={async () => {
+                if (!conn) return
                 if (!window.confirm('删除这段会话？手机端会一起删。')) return
                 await deleteConversation(conn, activeId)
                 setActiveId(null)
@@ -351,7 +465,8 @@ export default function App() {
             <header className="chat-head">
               <div className="title">{conv.title || '未命名'}</div>
               <div className="sub">
-                {conv.isGenerating ? '正在生成' : `${rows.length} 段`} · 手机端计算
+                {conv.isGenerating ? '正在生成' : `${rows.length} 段`} ·{' '}
+                {mode === 'offline' ? '离线导入 · 只读' : '手机端计算'}
               </div>
             </header>
             <div className="thread">
@@ -379,7 +494,12 @@ export default function App() {
             <div className="composer">
               <textarea
                 value={draft}
-                placeholder="写点什么…（Enter 发送，Shift+Enter 换行）"
+                disabled={mode === 'offline'}
+                placeholder={
+                  mode === 'offline'
+                    ? '离线导入的数据只读 —— 要接着聊就切回在线'
+                    : '写点什么…（Enter 发送，Shift+Enter 换行）'
+                }
                 onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
@@ -388,7 +508,11 @@ export default function App() {
                   }
                 }}
               />
-              <button className="primary" disabled={sending || !draft.trim()} onClick={() => void doSend()}>
+              <button
+                className="primary"
+                disabled={mode === 'offline' || sending || !draft.trim()}
+                onClick={() => void doSend()}
+              >
                 {sending ? '等她说…' : '寄出'}
               </button>
             </div>
@@ -401,8 +525,9 @@ export default function App() {
         )}
       </main>
 
-      <aside className="river">
-        <div className="river-head">心潮</div>
+      {mode === 'live' ? (
+        <aside className="river">
+          <div className="river-head">心潮</div>
         {now ? (
           <div className="now">{now.text}</div>
         ) : (
@@ -424,7 +549,8 @@ export default function App() {
             </div>
           ))}
         </div>
-      </aside>
+        </aside>
+      ) : null}
     </div>
   )
 }

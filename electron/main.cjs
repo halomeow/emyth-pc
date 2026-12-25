@@ -1,7 +1,8 @@
 // Emyth 桌面版主进程：所有网络请求走这里，避开浏览器跨域限制
 // （手机端内置 Ktor API 没有开 CORS，渲染进程直接 fetch 会被拦）
-const { app, BrowserWindow, ipcMain } = require('electron')
+const { app, BrowserWindow, ipcMain, dialog } = require('electron')
 const path = require('path')
+const importer = require('./importer.cjs')
 
 const DEV_URL = process.env.EMYTH_DEV === '1' ? 'http://localhost:5199' : null
 let win = null
@@ -51,7 +52,17 @@ function createWindow() {
   })
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  // 冒烟测试：EMYTH_IMPORT=/path/backup.zip 时先导入，再开窗
+  if (process.env.EMYTH_IMPORT) {
+    try {
+      const d = await importer.parseBackup(process.env.EMYTH_IMPORT, sqlDir)
+      importer.saveImport(app.getPath('userData'), d)
+      console.log(`[import] boot ${d.stats.conversations} 段 / ${d.stats.messages} 条`)
+    } catch (err) {
+      console.log(`[import] boot failed ${err && err.message ? err.message : err}`)
+    }
+  }
   createWindow()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
@@ -145,5 +156,63 @@ ipcMain.handle('emyth:sse:stop', async (_e, { id }) => {
     c.abort()
     sseControllers.delete(id)
   }
+  return { ok: true }
+})
+
+// ——— 导入手机端备份包（离线可用）———
+const sqlDir = path.dirname(require.resolve('sql.js'))
+
+ipcMain.handle('emyth:import:pick', async () => {
+  const r = await dialog.showOpenDialog(win, {
+    title: '选择手机端备份包',
+    filters: [{ name: '备份包', extensions: ['zip'] }],
+    properties: ['openFile'],
+  })
+  if (r.canceled || !r.filePaths.length) return { ok: false, canceled: true }
+  return { ok: true, path: r.filePaths[0] }
+})
+
+ipcMain.handle('emyth:import:run', async (_e, { zipPath }) => {
+  try {
+    const data = await importer.parseBackup(zipPath, sqlDir)
+    importer.saveImport(app.getPath('userData'), data)
+    console.log(`[import] ${zipPath} -> ${data.stats.conversations} 段 / ${data.stats.messages} 条`)
+    return { ok: true, stats: data.stats, importedAt: data.importedAt, source: data.source }
+  } catch (err) {
+    return { ok: false, error: String(err && err.message ? err.message : err) }
+  }
+})
+
+ipcMain.handle('emyth:import:state', async () => {
+  const data = importer.loadImport(app.getPath('userData'))
+  if (!data) return { exists: false }
+  return { exists: true, importedAt: data.importedAt, stats: data.stats, source: data.source }
+})
+
+ipcMain.handle('emyth:import:list', async () => {
+  const data = importer.loadImport(app.getPath('userData'))
+  if (!data) return { items: [] }
+  return {
+    items: data.conversations.map((c) => ({
+      id: c.id,
+      assistantId: c.assistantId,
+      title: c.title,
+      isPinned: c.isPinned,
+      createAt: c.createAt,
+      updateAt: c.updateAt,
+      isGenerating: false,
+    })),
+  }
+})
+
+ipcMain.handle('emyth:import:get', async (_e, { id }) => {
+  const data = importer.loadImport(app.getPath('userData'))
+  if (!data) return { ok: false, error: '还没导入数据' }
+  const conv = data.conversations.find((c) => c.id === id)
+  return conv ? { ok: true, conversation: conv } : { ok: false, error: '找不到这段会话' }
+})
+
+ipcMain.handle('emyth:import:clear', async () => {
+  importer.clearImport(app.getPath('userData'))
   return { ok: true }
 })

@@ -52,3 +52,12 @@ export type Drive = { key: string; name: string; level: number; satisfied: boole
 export type Now = { ok: boolean; text: string; revision?: number; digest?: string }
 
 export type Conn = { base: string; token: string | null }
+
+export type ImportStats = {
+  conversations: number
+  nodes: number
+  messages: number
+  files: number
+  hasSettings: boolean
+  entries: number
+}

@@ -12,8 +12,10 @@
     "start": "npm run build && electron ."
   },
   "dependencies": {
+    "adm-zip": "^0.6.1",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "sql.js": "^1.17.0"
   },
   "devDependencies": {
     "@types/react": "^18.3.12",

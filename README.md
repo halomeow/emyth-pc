@@ -8,11 +8,29 @@ Emyth 的 PC 客户端。**不复制数据、不做双库合并**：会话、模
 
 - 连接手机（地址 + 访问密码换 JWT），断线可见
 - 会话列表 / 标题搜索 / SSE 自动刷新
+- 离线模式：导入手机备份 zip，读 `rikka_hub.db` 只读浏览（见下节）
 - 打开会话、渲染节点树（按 `selectIndex` 取当前分支）、发消息、生成中轮询
 - 心潮面板：`/v1/now` 此刻 + `/v1/drives` 十二驱力
 - 银调衬线排版，无圆角、无阴影、只用发丝线分隔
 
 **刻意不做**（按决定砍掉或属 Android 专属）：健康/Gadgetbridge 数据、悬浮球、灵动岛、无障碍触发、语音通话、工作台、本地音乐播放、雾室环境音（ExoPlayer 无桌面等价物，后续用 Web Audio 单独补）。
+
+## 离线模式（导入手机备份）
+
+手机在线不是 always-on（Termux/Boot 被回收、出差没网、手机静音省电都会掉线），所以桌面端另有第二条读路径：**导入手机端导出的备份 zip 当只读快照**。
+
+备份包结构（`S3Sync.kt:117-186`）：`settings.json` + `rikka_hub.db`（Room 库，库名 `rikka_hub`，可能带 `-wal`/`-shm`）+ `upload/` + `skills/`。手机端**没有会话的 JSON 导出**（`ExportSerializer.kt` 只实现了 `mode_injection` 与 `lorebook`），所以桌面端直接读 SQLite：
+
+- `adm-zip` 解包 → `sql.js`（WASM，免原生编译）打开 `rikka_hub.db`
+- 活动节点在 `message_node` 表（`id / conversation_id / node_index / messages / select_index`），按 `node_index` 升序拼成与在线 API 同构的会话结构
+- 没有 `message_node` 表时回退解 `conversationentity.nodes` 里的旧节点树
+- 结果落 `userData/emyth-import.json`，之后离线秒开，不碰手机
+
+导入后界面上一行「在线 / 离线」文字键切换：离线只读浏览（不显示心潮栏、不能发消息、不能删会话），要接着聊就切回在线——**写操作永远只发生在手机那份真源上**。
+
+已知边界：zip 里的 db 如果是 WAL 未 checkpoint 的状态，主库文件可能少了最近几条；导出前让 App 正常退出一次即可。
+
+造测试包：`node scripts/make-fake-backup.mjs /tmp/fake-backup.zip`（用 `sql.js` 生成同构的 `conversationentity` + `message_node`）。
 
 ## 运行
 
@@ -39,8 +57,11 @@ EMYTH_DEV=1 npm run electron
 ## 目录
 
 ```
-electron/main.cjs     主进程：窗口 + HTTP/SSE 代理
-electron/preload.cjs  contextBridge 暴露 emyth
+electron/main.cjs     主进程：窗口 + HTTP/SSE 代理 + 备份导入
+electron/importer.cjs 备份包解析（adm-zip + sql.js → 会话结构）
+electron/preload.cjs  contextBridge 暴露 emyth / importData
+scripts/mock-phone.mjs      假手机 API（含 SSE 与心潮端），冒烟用
+scripts/make-fake-backup.mjs 生成同构备份包，离线冒烟用
 src/api.ts            手机 API + 心潮 API 客户端
 src/types.ts          与 WebDto.kt 对应的类型
 src/md.tsx            极简 markdown 渲染（零依赖）
@@ -50,6 +71,7 @@ src/styles.css        银调衬线视觉
 
 ## 下一步（按依赖顺序）
 
+0. 用真实的手机备份包验证一次导入（本轮只用同构假包冒烟，真实包的列名/WAL 状态未实测）
 1. 真机验证：手机 API 的路径与 DTO 是否与 `WebDto.kt` 完全一致（本轮是按源码契约写的，未实测）
 2. 消息流式体验：现在靠 1.2s 轮询，可换成手机端 SSE 增量（需要手机侧新增按会话的流式端点）
 3. 设置页：把模型、助手、记忆搬到桌面可读可改

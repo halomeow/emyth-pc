@@ -1,4 +1,4 @@
-import type { Conn, Conversation, ConversationListItem, Drive, Now, Paged, Part } from './types'
+import type { Conn, Conversation, ConversationListItem, Drive, ImportStats, Now, Paged, Part } from './types'
 
 type Req = { url: string; method?: string; headers?: Record<string, string>; body?: string | null }
 type Res = { ok: boolean; status: number; text: string; error?: string }
@@ -8,6 +8,14 @@ declare global {
     emyth?: {
       boot?: { phoneBase: string; password: string; xBase: string; xToken: string }
       request: (p: Req) => Promise<Res>
+      importData?: {
+        pick: () => Promise<{ ok: boolean; canceled?: boolean; path?: string }>
+        run: (p: { zipPath: string }) => Promise<{ ok: boolean; stats?: ImportStats; error?: string; source?: string }>
+        state: () => Promise<{ exists: boolean; importedAt?: number; stats?: ImportStats; source?: string }>
+        list: () => Promise<{ items: ConversationListItem[] }>
+        get: (p: { id: string }) => Promise<{ ok: boolean; conversation?: Conversation; error?: string }>
+        clear: () => Promise<{ ok: boolean }>
+      }
       sseStart: (p: { id: string; url: string; headers?: Record<string, string> }) => Promise<{ ok: boolean }>
       sseStop: (p: { id: string }) => Promise<{ ok: boolean }>
       onSse: (h: (m: { id: string; kind: string; event?: string; data?: string; status?: number }) => void) => () => void
@@ -126,6 +134,28 @@ export function watchInvalidate(
   }
   onState('error')
   return () => {}
+}
+
+// ——— 离线模式：读导入的手机端备份包（走主进程，纯 JS 解析 zip + sqlite）———
+
+type ImportPick = { ok: boolean; canceled?: boolean; path?: string }
+type ImportRun = { ok: boolean; stats?: ImportStats; error?: string; source?: string }
+type ImportState = { exists: boolean; importedAt?: number; stats?: ImportStats; source?: string }
+type ImportList = { items: ConversationListItem[] }
+type ImportGet = { ok: boolean; conversation?: Conversation; error?: string }
+
+const bridge = () => window.emyth?.importData
+
+export const offline = {
+  available: () => Boolean(bridge()),
+  pick: async (): Promise<ImportPick> => (await bridge()?.pick()) ?? { ok: false, canceled: true },
+  run: async (zipPath: string): Promise<ImportRun> =>
+    (await bridge()?.run({ zipPath })) ?? { ok: false, error: '离线导入只在桌面端可用' },
+  state: async (): Promise<ImportState> => (await bridge()?.state()) ?? { exists: false },
+  list: async (): Promise<ImportList> => (await bridge()?.list()) ?? { items: [] },
+  get: async (id: string): Promise<ImportGet> =>
+    (await bridge()?.get({ id })) ?? { ok: false, error: '离线导入只在桌面端可用' },
+  clear: async (): Promise<{ ok: boolean }> => (await bridge()?.clear()) ?? { ok: false },
 }
 
 // ——— 心潮（独立服务，默认 18110，Bearer 令牌与服务端 SERVICE_TOKEN 一致）———

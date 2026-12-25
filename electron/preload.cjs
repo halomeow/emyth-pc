@@ -18,4 +18,12 @@ contextBridge.exposeInMainWorld('emyth', {
     ipcRenderer.on('emyth:sse', listener)
     return () => ipcRenderer.removeListener('emyth:sse', listener)
   },
+  importData: {
+    pick: () => ipcRenderer.invoke('emyth:import:pick'),
+    run: (payload) => ipcRenderer.invoke('emyth:import:run', payload),
+    state: () => ipcRenderer.invoke('emyth:import:state'),
+    list: () => ipcRenderer.invoke('emyth:import:list'),
+    get: (payload) => ipcRenderer.invoke('emyth:import:get', payload),
+    clear: () => ipcRenderer.invoke('emyth:import:clear'),
+  },
 })

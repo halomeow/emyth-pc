@@ -52,6 +52,60 @@ button {
   letter-spacing: 0.2em;
 }
 
+/* 在线 / 离线 切换：文字键，不加边框 */
+.modes {
+  display: flex;
+  gap: 14px;
+  padding-bottom: 12px;
+}
+
+.mode {
+  background: transparent;
+  border: 0;
+  padding: 0 0 3px;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  color: var(--ink-3);
+  border-bottom: 1px solid transparent;
+}
+
+.mode.on {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+}
+
+.mode:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.alt {
+  border-top: 1px solid var(--hair);
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.alt-title {
+  font-family: var(--serif);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: var(--ink-2);
+}
+
+.alt-sub {
+  font-size: 11px;
+  line-height: 1.7;
+  color: var(--ink-3);
+}
+
+.alt-row {
+  display: flex;
+  gap: 16px;
+  padding-top: 2px;
+}
+
 /* ——— 连接页 ——— */
 .connect {
   height: 100%;
