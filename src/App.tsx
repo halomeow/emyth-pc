@@ -77,6 +77,7 @@ export default function App() {
   const [drives, setDrives] = useState<Drive[]>([])
   const pollRef = useRef<number | null>(null)
   const [mode, setMode] = useState<'live' | 'offline'>('live')
+  const [fresh, setFresh] = useState<string | null>(null)
   const modeRef = useRef<'live' | 'offline'>('live')
   const [imported, setImported] = useState<{ importedAt: number; stats: ImportStats; source: string } | null>(null)
   const [importBusy, setImportBusy] = useState(false)
@@ -269,19 +270,34 @@ export default function App() {
     if (pollRef.current) window.clearInterval(pollRef.current)
   }, [])
 
+  // 电脑上开新对话：本地先铸一个 uuid，第一条消息 POST 到 /api/conversations/{uuid}/messages，
+  // 手机端 initializeConversation 会用它现建一条会话（ChatService.kt:396-405）——所以电脑聊的
+  // 天然就在手机那份真源里，不需要导出、不需要合并。
+  const startNew = useCallback(() => {
+    if (!conn || modeRef.current === 'offline') return
+    const id = crypto.randomUUID()
+    setFresh(id)
+    setActiveId(id)
+    setConv(null)
+    setDraft('')
+  }, [conn])
+
   const doSend = useCallback(async () => {
     if (!conn || !activeId || !draft.trim() || sending) return
     const text = draft.trim()
     setDraft('')
     setSending(true)
+    const wasFresh = fresh === activeId
     const ok = await sendText(conn, activeId, text)
     if (!ok) {
       setSending(false)
       setNote('发送被拒：检查连接或令牌')
       return
     }
+    if (wasFresh) setFresh(null)
     pollUntilDone(activeId)
-  }, [conn, activeId, draft, sending, pollUntilDone])
+    if (wasFresh) window.setTimeout(() => void refreshList(), 1600)
+  }, [conn, activeId, draft, sending, pollUntilDone, fresh, refreshList])
 
   // 心潮：独立服务，单独地址与令牌
   const pullXinchao = useCallback(async () => {
@@ -354,17 +370,17 @@ export default function App() {
           {note ? <div className="hint">{note}</div> : null}
           {offline.available() ? (
             <div className="alt">
-              <div className="alt-title">或者，先导入手机备份离线看</div>
+              <div className="alt-title">手机不在线？从备份里看</div>
               <div className="alt-sub">
                 手机端「设置 → 备份」导出包含数据库的 zip，这里直接读里面的 rikka_hub.db。
               </div>
               <div className="alt-row">
                 <button className="ghost" disabled={importBusy} onClick={() => void runImport()}>
-                  {importBusy ? '导入中…' : imported ? '换一个备份包' : '导入手机数据'}
+                  {importBusy ? '导入中…' : imported ? '换一个备份包' : '选备份包'}
                 </button>
                 {imported ? (
                   <button className="ghost" onClick={() => void switchMode('offline')}>
-                    进入离线 · {imported.stats.conversations} 段
+                    只看备份 · {imported.stats.conversations} 段
                   </button>
                 ) : null}
               </div>
@@ -385,19 +401,6 @@ export default function App() {
           <span className="wordmark small">Emyth</span>
           <span className={`dot ${mode === 'offline' ? 'closed' : live}`} title={mode === 'offline' ? '离线' : live} />
         </div>
-        <div className="modes">
-          <button className={`mode ${mode === 'live' ? 'on' : ''}`} onClick={() => void switchMode('live')}>
-            在线
-          </button>
-          <button
-            className={`mode ${mode === 'offline' ? 'on' : ''}`}
-            disabled={!imported}
-            title={imported ? `导入于 ${new Date(imported.importedAt).toLocaleString('zh-CN')}` : '还没有导入备份包'}
-            onClick={() => void switchMode('offline')}
-          >
-            离线{imported ? `·${imported.stats.conversations}` : ''}
-          </button>
-        </div>
         <input
           className="search"
           value={query}
@@ -407,12 +410,20 @@ export default function App() {
             void refreshList(e.target.value)
           }}
         />
+        {mode === 'live' ? (
+          <button className="new-chat" onClick={startNew}>
+            ＋ 新对话
+          </button>
+        ) : null}
         <div className="list">
           {items.map((it) => (
             <button
               key={it.id}
               className={`row ${it.id === activeId ? 'on' : ''}`}
-              onClick={() => setActiveId(it.id)}
+              onClick={() => {
+                setFresh(null)
+                setActiveId(it.id)
+              }}
             >
               <span className="row-title">{it.title || '未命名'}</span>
               <span className="row-meta">
@@ -422,7 +433,7 @@ export default function App() {
             </button>
           ))}
           {!items.length ? (
-            <div className="empty">{mode === 'offline' ? '这份备份里没有会话' : '手机端还没有会话'}</div>
+            <div className="empty">{mode === 'offline' ? '这份备份里没有会话' : '还没有会话，点上面「新对话」'}</div>
           ) : null}
         </div>
         {note && !note.startsWith('已连上') ? <div className="hint side-note">{note}</div> : null}
@@ -434,7 +445,7 @@ export default function App() {
               setNote('')
             }}
           >
-            {mode === 'offline' ? '返回在线' : '连接设置'}
+            连接设置
           </button>
           {offline.available() ? (
             <button className="ghost" disabled={importBusy} onClick={() => void runImport()}>
@@ -460,13 +471,13 @@ export default function App() {
       </aside>
 
       <main className="main">
-        {conv ? (
+        {conv || (fresh && fresh === activeId) ? (
           <>
             <header className="chat-head">
-              <div className="title">{conv.title || '未命名'}</div>
+              <div className="title">{conv?.title || (fresh ? '新对话' : '未命名')}</div>
               <div className="sub">
-                {conv.isGenerating ? '正在生成' : `${rows.length} 段`} ·{' '}
-                {mode === 'offline' ? '离线导入 · 只读' : '手机端计算'}
+                {conv?.isGenerating ? '正在生成' : `${rows.length} 段`} ·{' '}
+                {mode === 'offline' ? '备份快照 · 只读' : '手机端计算'}
               </div>
             </header>
             <div className="thread">
@@ -494,11 +505,13 @@ export default function App() {
             <div className="composer">
               <textarea
                 value={draft}
-                disabled={mode === 'offline'}
+                disabled={mode === 'offline' || !activeId}
                 placeholder={
                   mode === 'offline'
-                    ? '离线导入的数据只读 —— 要接着聊就切回在线'
-                    : '写点什么…（Enter 发送，Shift+Enter 换行）'
+                    ? '备份快照只读 —— 连上手机才能接着聊'
+                    : activeId
+                      ? '写点什么…（Enter 发送，Shift+Enter 换行）'
+                      : '先点左边「新对话」'
                 }
                 onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={(e) => {
@@ -520,7 +533,12 @@ export default function App() {
         ) : (
           <div className="blank">
             <div className="blank-word">选一段会话</div>
-            <div className="blank-sub">左边列表来自你手机上的 Emyth</div>
+            <div className="blank-sub">左边列表就是手机上的那些，电脑新开的也会写回去</div>
+            {mode === 'live' ? (
+              <button className="ghost blank-new" onClick={startNew}>
+                ＋ 新对话
+              </button>
+            ) : null}
           </div>
         )}
       </main>

@@ -106,6 +106,27 @@ button {
   padding-top: 2px;
 }
 
+/* 新对话：一行文字键，不加边框不加底色 */
+.new-chat {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--hair);
+  padding: 9px 0;
+  text-align: left;
+  font-family: var(--serif);
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  color: var(--ink-2);
+}
+
+.new-chat:hover {
+  color: var(--ink);
+}
+
+.blank-new {
+  margin-top: 10px;
+}
+
 /* ——— 连接页 ——— */
 .connect {
   height: 100%;

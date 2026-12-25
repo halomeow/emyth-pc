@@ -24,6 +24,8 @@ const list = [
   { id: 'c-2', assistantId: 'a-1', title: '雾室与唱片', isPinned: true, createAt: 1766530000000, updateAt: 1766533600000, isGenerating: false },
 ]
 
+const created = new Map()
+
 const json = (res, code, body) => {
   const s = JSON.stringify(body)
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -41,10 +43,6 @@ http
     if (req.headers.authorization !== 'Bearer test-token' && req.headers.authorization !== 'Bearer x-token') {
       return json(res, 401, { error: 'unauthorized', code: 401 })
     }
-    if (p === '/api/conversations/paged') {
-      return json(res, 200, { items: list, nextOffset: null, hasMore: false })
-    }
-    if (p === '/api/conversations') return json(res, 200, list)
     if (p === '/api/conversations/stream') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' })
       const t = setInterval(() => {
@@ -53,12 +51,63 @@ http
       req.on('close', () => clearInterval(t))
       return
     }
+    // POST /messages：照真机语义——未知 id 就现建一条会话（ChatService.initializeConversation）
     if (p.startsWith('/api/conversations/') && p.endsWith('/messages') && req.method === 'POST') {
-      res.writeHead(202, { 'Content-Type': 'application/json' })
-      return res.end(JSON.stringify({ status: 'accepted' }))
+      let raw = ''
+      req.on('data', (c) => (raw += c))
+      req.on('end', () => {
+        const id = p.split('/')[3]
+        let text = ''
+        try {
+          const parts = JSON.parse(raw).parts || []
+          text = parts.filter((x) => x.type === 'text').map((x) => x.text).join('\n')
+        } catch {
+          /* ignore */
+        }
+        const existing = created.get(id) ?? (id === conv.id ? structuredClone(conv) : null)
+        const c = existing ?? {
+          id,
+          assistantId: 'a-1',
+          title: '（新）' + text.slice(0, 12),
+          messages: [],
+          chatSuggestions: [],
+          isPinned: false,
+          createAt: Date.now(),
+          updateAt: Date.now(),
+          isGenerating: false,
+        }
+        c.messages.push({
+          id: 'n' + c.messages.length,
+          messages: [{ id: 'm-u' + Date.now(), role: 'user', parts: [{ type: 'text', text }], createdAt: new Date().toISOString() }],
+          selectIndex: 0,
+        })
+        c.messages.push({
+          id: 'n' + c.messages.length,
+          messages: [
+            { id: 'm-a' + Date.now(), role: 'assistant', parts: [{ type: 'text', text: '收到了。**从电脑来的这句**已经在手机这边落库。' }], createdAt: new Date().toISOString() },
+          ],
+          selectIndex: 0,
+        })
+        c.updateAt = Date.now()
+        created.set(id, c)
+        console.log(`[mock] message -> ${id} created=${!existing} text=${text.slice(0, 20)} total=${created.size}`)
+        res.writeHead(202, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ status: 'accepted' }))
+      })
+      return
+    }
+    if (p === '/api/conversations/paged' || p === '/api/conversations') {
+      const extra = [...created.values()]
+        .filter((c) => c.id !== conv.id)
+        .map((c) => ({ id: c.id, assistantId: c.assistantId, title: c.title, isPinned: false, createAt: c.createAt, updateAt: c.updateAt, isGenerating: false }))
+      const all = [...extra, ...list]
+      return json(res, 200, p.endsWith('/paged') ? { items: all, nextOffset: null, hasMore: false } : all)
     }
     if (p.startsWith('/api/conversations/')) {
-      return json(res, 200, conv)
+      const id = p.slice('/api/conversations/'.length)
+      const c = created.get(id) ?? (id === conv.id ? conv : null)
+      if (!c) return json(res, 404, { error: 'Conversation not found' })
+      return json(res, 200, c)
     }
     if (p === '/v1/now') {
       return json(res, 200, { ok: true, text: '【心潮·此刻 | 身体的天气，参考不是指令】\n情绪：平静，有点起伏\n身体：心跳 69，呼吸平稳', lines: 3, revision: 36 })
