@@ -58,9 +58,21 @@ EMYTH_DEV=1 npm run electron
 
 连接页第一格是「连接码」：手机端显示一段 `emyth://pair/v1/…`，电脑端粘贴即可，不用记 IP、不用手输口令。格式是前缀 + base64url(JSON)，字段与约束见 [docs/pairing-code.md](docs/pairing-code.md)；口令随码一次性、10 分钟过期，换 JWT 后作废。
 
-- 解析在 `src/pairing.ts`（无依赖，base64/zlib 都是平台内置），断言 `npm run test:pairing`（18 条）
+- 解析在 `src/pairing.ts`（无依赖，base64/zlib 都是平台内置），断言 `npm run test:pairing`（19 条，含"手机端未设口令 → 空串"）
 - 手工生成一段码：`npm run pair-code -- 192.168.1.23:8080 4f7a2c 600`
-- 手机端那半截（设置 → Web 服务器 →「连接电脑」）还没做，等下次打包一起带
+- 手机端那半截已在设置页（「连接电脑」卡片，`f11f6c4`），下次打包一起带
+
+## 聊天能做什么
+
+订阅 `GET /api/conversations/{id}/stream`，由手机端推 `snapshot` / `node_update`，所以不再 1.2 秒轮询一次：
+
+- 发送后边写边到（`node_update` 逐节点替换），生成中可「停下」
+- 最后一条回答旁「再来一次」→ `POST /{id}/regenerate`，自增版本
+- 消息行 `‹ n/N ›` 切分支 → `POST /{id}/nodes/{nodeId}/select`
+- 标题双击或「改名」→ `POST /{id}/title`；「置顶」→ `POST /{id}/pin`
+- 搜索分「标题」「正文」两模式，正文走 `GET /api/conversations/search?query=`，点命中直接滚到那条消息
+
+端到端冒烟：`node scripts/mock-phone.mjs 8099` 起假手机端，再起桌面端加 `--remote-debugging-port=9333`，然后 `node scripts/cdp-v2.mjs`（依次验分支切换、重生成、停下、改名、置顶、正文命中）。截图见 [docs/screenshot-v2.png](docs/screenshot-v2.png)。
 
 ## 为什么网络请求走主进程
 
