@@ -15,7 +15,7 @@ const TILES: Tile[] = [
   { key: 'ledger', cn: '烛火账', en: 'LEDGER', note: '点过多少盏灯' },
   { key: 'companion', cn: '伴生', en: 'COMPANION', note: '谁在说话' },
   { key: 'favorite', cn: '收藏', en: 'FAVORITE', note: '收起来的句' },
-  { key: 'music', cn: '音乐', en: 'MUSIC', note: '雾室六张' },
+  { key: 'music', cn: '音乐', en: 'MUSIC', note: '私语唱片 + 雾室' },
   { key: 'rite', cn: '咒文', en: 'RITES', note: '注入与世界书' },
   { key: 'tide', cn: '心潮', en: 'TIDE', note: '此刻的念' },
   { key: 'pact', cn: '机枢', en: 'PACT', note: '连接与设置' },

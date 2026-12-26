@@ -1,9 +1,11 @@
-// 音乐：手机 assets 里那六条雾室里的氛围声，桌面上可以直接放。
-// 「私语唱片」放的是手机本地的歌，那些歌没跟着过来，这一页只管雾室。
-import React, { useEffect, useRef, useState } from 'react'
+// 音乐：两架唱片。
+// 「私语唱片」放你电脑里的歌（自己往里加），「雾室」是手机 assets 里那六条氛围声。
+// 只有一个播放器，两架共用，切过去就停上一首。
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import type { Conn } from '../types'
 import { assetUrl } from '../api'
-import { Fail, Frame } from './Frame'
+import { localMusic, type LocalTrack } from '../localMusic'
+import { Frame } from './Frame'
 
 type Props = {
   conn: Conn | null
@@ -13,7 +15,7 @@ type Props = {
   wallOpacity?: number
 }
 
-const RECORDS = [
+const AMBIENT = [
   { key: 'rain', cn: '雨', en: 'RAIN', note: '窗外的雨落了一夜，屋里没开灯' },
   { key: 'forest', cn: '林', en: 'FOREST', note: '松针与风，很远的地方有鸟' },
   { key: 'sea', cn: '海', en: 'SEA', note: '退潮之后，滩上留着水声' },
@@ -22,89 +24,300 @@ const RECORDS = [
   { key: 'train', cn: '车站', en: 'STATION', note: '末班车进站，风把报站吹散' },
 ]
 
+type NowPlaying = { kind: 'local'; id: string; title: string } | { kind: 'ambient'; key: string; cn: string }
+
+function clock(sec: number) {
+  if (!Number.isFinite(sec) || sec < 0) return '0:00'
+  const m = Math.floor(sec / 60)
+  const s = Math.floor(sec % 60)
+  return `${m}:${String(s).padStart(2, '0')}`
+}
+
 export function MusicPage({ conn, offline, onBack, wallpaper, wallOpacity }: Props) {
   const audio = useRef<HTMLAudioElement | null>(null)
-  const [playing, setPlaying] = useState<string | null>(null)
-  const [vol, setVol] = useState(0.6)
+  const [tracks, setTracks] = useState<LocalTrack[]>([])
+  const [now, setNow] = useState<NowPlaying | null>(null)
+  const [playing, setPlaying] = useState(false)
+  const [pos, setPos] = useState(0)
+  const [dur, setDur] = useState(0)
+  const [vol, setVol] = useState(0.65)
   const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  // 定时停播：手机端那套 15 → 30 → 60 → 关，这里一样
+  const [sleepStep, setSleepStep] = useState(0)
+  const [sleepLeft, setSleepLeft] = useState(0)
+  const sleepEnd = useRef<number | null>(null)
+
+  const localReady = localMusic.available()
+  const index = useMemo(() => tracks.findIndex((t) => t.id === (now?.kind === 'local' ? now.id : '')), [tracks, now])
+
+  async function reload() {
+    if (!localReady) return
+    setTracks(await localMusic.list())
+  }
 
   useEffect(() => {
-    if (!audio.current) return
-    audio.current.volume = vol
-  }, [vol, playing])
+    void reload()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
-  function play(key: string) {
-    if (!conn) return
+  useEffect(() => {
     const el = audio.current
-    if (!el) return
-    if (playing === key) {
-      el.pause()
-      setPlaying(null)
+    if (el) el.volume = vol
+  }, [vol, now])
+
+  // 倒计时到点就暂停
+  useEffect(() => {
+    if (sleepStep === 0) {
+      sleepEnd.current = null
+      setSleepLeft(0)
       return
     }
+    const mins = [0, 15, 30, 60][sleepStep]
+    sleepEnd.current = Date.now() + mins * 60000
+    const t = window.setInterval(() => {
+      const left = Math.max(0, Math.floor(((sleepEnd.current ?? 0) - Date.now()) / 1000))
+      setSleepLeft(left)
+      if (left === 0) {
+        audio.current?.pause()
+        setPlaying(false)
+        setSleepStep(0)
+        window.clearInterval(t)
+      }
+    }, 1000)
+    return () => window.clearInterval(t)
+  }, [sleepStep])
+
+  function startLocal(track: LocalTrack) {
+    const el = audio.current
+    if (!el) return
     setError('')
-    el.src = assetUrl(conn, `ambient/${key}.m4a`)
+    el.src = localMusic.url(track.path)
     el.volume = vol
     el.play()
-      .then(() => setPlaying(key))
+      .then(() => {
+        setNow({ kind: 'local', id: track.id, title: track.title })
+        setPlaying(true)
+      })
       .catch((e) => {
-        setError(`放不出声：${String(e)}`)
-        setPlaying(null)
+        setError(`放不出声：${String(e)}（这个文件可能已经不在原处了）`)
+        setPlaying(false)
       })
   }
 
-  if (offline) {
-    return (
-      <Frame title="音乐" en="MUSIC" onBack={onBack} wallpaper={wallpaper} wallOpacity={wallOpacity}>
-        <Fail text="离线快照里没有音轨。雾室的声音是从手机那边流过来的。" />
-      </Frame>
-    )
+  function startAmbient(item: (typeof AMBIENT)[number]) {
+    if (!conn) return
+    const el = audio.current
+    if (!el) return
+    setError('')
+    el.src = assetUrl(conn, `ambient/${item.key}.m4a`)
+    el.volume = vol
+    el.play()
+      .then(() => {
+        setNow({ kind: 'ambient', key: item.key, cn: item.cn })
+        setPlaying(true)
+      })
+      .catch((e) => {
+        setError(`放不出声：${String(e)}`)
+        setPlaying(false)
+      })
   }
+
+  function toggle() {
+    const el = audio.current
+    if (!el || !now) return
+    if (playing) {
+      el.pause()
+      setPlaying(false)
+    } else {
+      el.play()
+        .then(() => setPlaying(true))
+        .catch(() => setPlaying(false))
+    }
+  }
+
+  function step(dir: 1 | -1) {
+    if (!tracks.length || now?.kind !== 'local') return
+    const i = index < 0 ? 0 : index
+    const next = (i + dir + tracks.length) % tracks.length
+    startLocal(tracks[next])
+  }
+
+  async function add(mode: 'files' | 'folder') {
+    setBusy(true)
+    try {
+      const r = await localMusic.add(mode)
+      if (r.tracks) setTracks(r.tracks)
+      if (!r.ok) setError(r.error ?? '加不进去')
+      else if (r.added === 0) setError('没挑到音频文件（mp3 / m4a / flac / wav / ogg 都行）')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function remove(t: LocalTrack) {
+    const r = await localMusic.remove(t.id)
+    if (r.tracks) setTracks(r.tracks)
+    if (now?.kind === 'local' && now.id === t.id) {
+      audio.current?.pause()
+      setPlaying(false)
+      setNow(null)
+    }
+  }
+
+  const body = (ok: boolean) => (
+    <>
+      <audio
+        ref={audio}
+        onTimeUpdate={(e) => setPos(e.currentTarget.currentTime)}
+        onLoadedMetadata={(e) => setDur(e.currentTarget.duration)}
+        onEnded={() => {
+          if (now?.kind === 'local') step(1)
+          else setPlaying(false)
+        }}
+        onPause={() => setPlaying(false)}
+        onPlay={() => setPlaying(true)}
+      />
+      {error ? <div className="page-tail warn">{error}</div> : null}
+
+      <section className="shelf">
+        <div className="sec-head">
+          <span className="sec-cn">私语唱片</span>
+          <span className="sec-en">WHISPER</span>
+          <span className="sec-count">{tracks.length} 首 · 本地</span>
+        </div>
+        <div className="shelf-tools">
+          <button className="ghost" disabled={busy} onClick={() => void add('files')}>
+            {busy ? '挑选中…' : '添加歌曲'}
+          </button>
+          <button className="ghost" disabled={busy} onClick={() => void add('folder')}>
+            添加文件夹
+          </button>
+          <span className="shelf-hint">歌留在你自己的硬盘上，桌面端只记路径</span>
+        </div>
+
+        {tracks.length ? (
+          <div className="tracks">
+            {tracks.map((t, i) => (
+              <div
+                key={t.id}
+                className={`track${now?.kind === 'local' && now.id === t.id ? ' on' : ''}${t.missing ? ' gone' : ''}`}
+              >
+                <button className="track-main" onClick={() => startLocal(t)}>
+                  <span className="track-no">{String(i + 1).padStart(2, '0')}</span>
+                  <span className="track-title">{t.title}</span>
+                  <span className="track-ext">{t.ext}</span>
+                  {t.missing ? <span className="track-gone">文件不在了</span> : null}
+                </button>
+                <button className="ghost tiny" onClick={() => void remove(t)}>
+                  移出
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="page-empty quiet">还没有歌。点「添加歌曲」或「添加文件夹」，从你电脑里挑。</div>
+        )}
+      </section>
+
+      <section className="shelf">
+        <div className="sec-head">
+          <span className="sec-cn">雾室</span>
+          <span className="sec-en">FOG ROOM</span>
+          <span className="sec-count">{conn && ok ? '六张 · 来自手机' : '手机不在线'}</span>
+        </div>
+        {ok ? (
+          <div className="records">
+            {AMBIENT.map((r) => (
+              <button
+                key={r.key}
+                className={`record${now?.kind === 'ambient' && now.key === r.key && playing ? ' spinning' : ''}`}
+                onClick={() => startAmbient(r)}
+              >
+                <span className="disc">
+                  <span className="disc-hole" />
+                </span>
+                <span className="record-copy">
+                  <span className="record-cn">{r.cn}</span>
+                  <span className="record-en">{r.en}</span>
+                  <span className="record-note">{r.note}</span>
+                </span>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="page-empty quiet">雾室的音轨在手机 assets 里，连上手机才能放；私语唱片不受影响。</div>
+        )}
+      </section>
+    </>
+  )
 
   return (
     <Frame
       title="音乐"
       en="MUSIC"
-      note="雾室 · 六张"
-      onBack={onBack}
+      note={now ? (now.kind === 'local' ? now.title.slice(0, 18) : `雾室 · ${now.cn}`) : undefined}
+      onBack={() => {
+        audio.current?.pause()
+        onBack()
+      }}
       wallpaper={wallpaper}
       wallOpacity={wallOpacity}
       actions={
         <div className="vol">
           <span className="vol-cap">音量</span>
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.02}
-            value={vol}
-            onChange={(e) => setVol(Number(e.target.value))}
-          />
+          <input type="range" min={0} max={1} step={0.02} value={vol} onChange={(e) => setVol(Number(e.target.value))} />
         </div>
       }
     >
-      <audio ref={audio} onEnded={() => setPlaying(null)} />
-      {error ? <div className="page-tail warn">{error}</div> : null}
-      <div className="records">
-        {RECORDS.map((r) => (
-          <button
-            key={r.key}
-            className={`record${playing === r.key ? ' spinning' : ''}`}
-            onClick={() => play(r.key)}
-          >
-            <span className="disc">
-              <span className="disc-hole" />
+      {now ? (
+        <div className="player">
+          <div className="player-line">
+            <span className="player-title">{now.kind === 'local' ? now.title : `雾室 · ${now.cn}`}</span>
+            <span className="player-time">
+              {clock(pos)} / {clock(dur)}
             </span>
-            <span className="record-copy">
-              <span className="record-cn">{r.cn}</span>
-              <span className="record-en">{r.en}</span>
-              <span className="record-note">{playing === r.key ? '正在唱 · 再点一下停住' : r.note}</span>
-            </span>
-          </button>
-        ))}
-      </div>
+          </div>
+          <div className="player-bar">
+            <input
+              type="range"
+              min={0}
+              max={Math.max(1, dur || 1)}
+              step={0.5}
+              value={Math.min(pos, dur || 1)}
+              onChange={(e) => {
+                const el = audio.current
+                const v = Number(e.target.value)
+                if (el) el.currentTime = v
+                setPos(v)
+              }}
+            />
+          </div>
+          <div className="player-keys">
+            <button className="ghost" onClick={() => step(-1)} disabled={now.kind !== 'local' || tracks.length < 2}>
+              上一首
+            </button>
+            <button className="player-toggle" onClick={toggle}>
+              {playing ? '停一下' : '接着放'}
+            </button>
+            <button className="ghost" onClick={() => step(1)} disabled={now.kind !== 'local' || tracks.length < 2}>
+              下一首
+            </button>
+            <button
+              className="ghost sleep"
+              onClick={() => setSleepStep((s) => (s + 1) % 4)}
+              title="放一会儿就自己停"
+            >
+              {sleepStep === 0 ? '定时停播' : sleepLeft > 0 ? `${Math.ceil(sleepLeft / 60)} 分钟后停` : '定时停播'}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {body(Boolean(conn) && !offline)}
+
       <div className="page-tail">
-        「私语唱片」里放的是手机本地的歌，那些文件留在手机上；桌面这版只有雾室这六张。
+        「私语唱片」的曲目只存在这台电脑上，不往手机同步；「雾室」反过来，是手机里的六条，流过来听。心跳与健康、工坊、玩具箱那些仍是手机专属。
       </div>
     </Frame>
   )

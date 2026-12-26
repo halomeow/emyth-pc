@@ -12,7 +12,7 @@ Silvermint 的 PC 客户端（下文把 Android 那半叫 **app**，这半边叫
 - 手机不在线时的兜底：导入备份 zip 只读浏览（只在连接页出现，不是一个模式）
 - 打开会话、渲染节点树（按 `selectIndex` 取当前分支）、发消息、分支出图
 - 柜子：记忆柜（读 + 删）、烛火账（现算的账）、伴生（看 + 换人说话）、收藏（读 + 删 + 点回原会话）、咒文（只读注入与世界书）、心潮（`/v1/now` + 驱力）
-- 音乐：app `assets/ambient` 那六条雾室氛围声，直接当音轨流过来播
+- 音乐：两架唱片 ——「私语唱片」放你电脑里的歌（自己加，曲库只存路径）；「雾室」是 app `assets/ambient` 六条氛围声，流过来播
 - 银调衬线排版，无圆角、无阴影、只用发丝线分隔
 
 **刻意不做**：健康/Gadgetbridge 数据、悬浮球、灵动岛、无障碍触发、语音通话、工坊（proot 工作区跑在 Android 上）、玩具箱（本地 html 玩具）、「私语唱片」里手机本地的歌（文件留在手机）。
@@ -64,6 +64,14 @@ EMYTH_DEV=1 npm run electron
 - 连接页的「扫一扫」用摄像头认手机屏幕上那张码（`getUserMedia` + jsQR，在 `src/Scan.tsx`）；没摄像头或认不出时会明说，粘贴那条路照旧
 - 手机端那半截已在设置页（「连接电脑」卡片，`f11f6c4`），下次打包一起带
 
+## 私语唱片（本地曲库）
+
+「添加歌曲」选几首、「添加文件夹」递归扫一层（最多四层、4000 首封顶），支持 mp3 / m4a / flac / wav / ogg / opus / aac / ape / wma。曲库记在 `userData/silvermint-music.json`，**只存路径和标题**，音频本体不动、也不往手机同步。
+
+播放走主进程注册的 `silkmedia://` 协议（`electron/main.cjs` 的 `registerMediaProtocol`）：按 `Range` 返回 206，进度条才拖得动；MIME 按扩展名给（`m4a → audio/mp4`）。文件被挪走时列表会标「文件不在了」，不会静默失败。
+
+同名控件都在一处：上一首 / 停一下 / 下一首 / 定时停播（15 → 30 → 60 → 关，到点自己停），音量在最右上。切到雾室就把本地那首停掉——只有一个播放器。
+
 ## 主页（檐下）
 
 打开就是主页，但**主页只是一张目录**：不列会话、不铺聊天内容。
@@ -84,7 +92,7 @@ EMYTH_DEV=1 npm run electron
 | 伴生 | 列助手（模型、记忆范围、注入/世界书数），可换当前伴生说话 | `GET /api/assistants`、`POST /api/settings/assistant` |
 | 收藏 | 收藏的句子，点一下回原会话并滚到那个节点 | `GET /api/favorites`、`POST /api/favorites/{id}/delete` |
 | 咒文 | 模式注入 + 世界书条目（只读展开） | `GET /api/rites` |
-| 音乐 | 雾室六张：`assets/ambient/{rain,forest,sea,cafe,thunder,train}.m4a` 流过来播 | `GET /api/assets/…`（`access_token` 走 query） |
+| 音乐 | 私语唱片（本地）+ 雾室六张（手机）：`assets/ambient/{rain,forest,sea,cafe,thunder,train}.m4a` | 本地走 `silkmedia://`；手机走 `GET /api/assets/…`（`access_token` 走 query） |
 | 心潮 | `/v1/now` 与五条驱力，30 秒一拉 | 心潮服务（18110） |
 
 app 侧这批端点在新文件 `web/routes/LibraryRoutes.kt`（DTO 在 `web/dto/LibraryDto.kt`），装配在 `WebApiModule.kt` 两处分支；顺带给 `assetsRoutes` 补了 `audio/mp4`、`audio/mpeg` 这类 Content-Type，否则 `.m4a` 会以 `octet-stream` 发出来、`<audio>` 不肯放。
@@ -117,13 +125,14 @@ app 侧这批端点在新文件 `web/routes/LibraryRoutes.kt`（DTO 在 `web/dto
 ```
 electron/main.cjs     主进程：窗口 + HTTP/SSE 代理 + 备份导入
 electron/importer.cjs 备份包解析（adm-zip + sql.js → 会话结构）
-electron/preload.cjs  contextBridge 暴露 emyth / importData
+electron/preload.cjs  contextBridge 暴露 emyth（网络）/ silk（本地曲库）/ importData
 scripts/mock-phone.mjs      假手机 API（含 SSE 与心潮端），冒烟用
 scripts/make-fake-backup.mjs 生成同构备份包，离线冒烟用
 src/api.ts            手机 API + 心潮 API 客户端
 src/types.ts          与 WebDto.kt 对应的类型
 src/md.tsx            极简 markdown 渲染（零依赖）
 src/pages/            柜子各页：Frame（页面框）+ Memory / Ledger / Companion / Favorite / Music / Rite / Tide
+src/localMusic.ts     私语唱片 ↔ 主进程曲库的桥（window.silk.music）
 src/Home.tsx          主页：三块牌子 + 八格柜子菜单
 src/App.tsx           连接页 / 会话列表 / 聊天 / 柜子路由
 src/styles.css        银调衬线视觉

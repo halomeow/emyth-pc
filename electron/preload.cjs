@@ -1,4 +1,5 @@
 const { contextBridge, ipcRenderer } = require('electron')
+const { Buffer } = require('node:buffer')
 
 // 调试用：允许用环境变量预置连接参数，便于无人值守冒烟测试
 const boot = {
@@ -8,6 +9,18 @@ const boot = {
   xToken: process.env.EMYTH_X_TOKEN || '',
   pair: process.env.EMYTH_PAIR || '',
 }
+
+// 私语唱片：本地曲库（歌在你自己硬盘上，主进程只记路径）+ silkmedia:// 取流地址
+const music = {
+  list: () => ipcRenderer.invoke('silk:music:list'),
+  add: (mode) => ipcRenderer.invoke('silk:music:add', { mode }),
+  addPaths: (paths) => ipcRenderer.invoke('silk:music:addPaths', { paths }),
+  remove: (id) => ipcRenderer.invoke('silk:music:remove', { id }),
+  rename: (id, title) => ipcRenderer.invoke('silk:music:rename', { id, title }),
+  url: (filePath) => `silkmedia://local/${Buffer.from(filePath, 'utf8').toString('base64url')}`,
+}
+
+contextBridge.exposeInMainWorld('silk', { music })
 
 contextBridge.exposeInMainWorld('emyth', {
   boot,

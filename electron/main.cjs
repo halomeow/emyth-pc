@@ -1,8 +1,19 @@
 // Silvermint 桌面版主进程：所有网络请求走这里，避开浏览器跨域限制
 // （手机端内置 Ktor API 没有开 CORS，渲染进程直接 fetch 会被拦）
-const { app, BrowserWindow, ipcMain, dialog, session } = require('electron')
+const { app, BrowserWindow, ipcMain, dialog, session, protocol } = require('electron')
 const path = require('path')
+const fs = require('fs')
+const { Readable } = require('node:stream')
 const importer = require('./importer.cjs')
+
+// 私语唱片：歌都在你自己的硬盘上，这里只记「哪首在哪」和标题。
+// 音频本体用 silkmedia:// 协议流回渲染进程（支持 Range，进度条才拖得动）。
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'silkmedia',
+    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, bypassCSP: true },
+  },
+])
 
 const DEV_URL = process.env.EMYTH_DEV === '1' ? 'http://localhost:5199' : null
 let win = null
@@ -69,6 +80,7 @@ app.whenReady().then(async () => {
       console.log(`[import] boot failed ${err && err.message ? err.message : err}`)
     }
   }
+  registerMediaProtocol()
   createWindow()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
@@ -79,6 +91,182 @@ app.on('window-all-closed', () => {
   for (const c of sseControllers.values()) c.abort()
   if (process.platform !== 'darwin') app.quit()
 })
+
+// ——— 私语唱片：本地曲库 + 流媒体协议 ———
+
+const AUDIO_EXT = ['mp3', 'm4a', 'flac', 'wav', 'ogg', 'opus', 'aac', 'ape', 'wma']
+const MIME = {
+  mp3: 'audio/mpeg',
+  m4a: 'audio/mp4',
+  mp4: 'audio/mp4',
+  flac: 'audio/flac',
+  wav: 'audio/wav',
+  ogg: 'audio/ogg',
+  opus: 'audio/ogg',
+  aac: 'audio/aac',
+  ape: 'audio/x-ape',
+  wma: 'audio/x-ms-wma',
+}
+
+function musicFile() {
+  return path.join(app.getPath('userData'), 'silvermint-music.json')
+}
+
+function loadMusic() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(musicFile(), 'utf8'))
+    if (Array.isArray(raw.tracks)) return { tracks: raw.tracks }
+  } catch {
+    /* 第一次打开，没有库 */
+  }
+  return { tracks: [] }
+}
+
+function saveMusic(store) {
+  fs.writeFileSync(musicFile(), JSON.stringify({ version: 1, tracks: store.tracks }, null, 2))
+}
+
+function titleOf(file) {
+  return path.basename(file, path.extname(file))
+}
+
+function addPaths(store, paths) {
+  let added = 0
+  for (const p of paths) {
+    const ext = path.extname(p).replace('.', '').toLowerCase()
+    if (!AUDIO_EXT.includes(ext)) continue
+    if (store.tracks.some((t) => t.path === p)) continue
+    store.tracks.push({
+      id: require('node:crypto').randomUUID(),
+      path: p,
+      title: titleOf(p),
+      ext,
+      addedAt: Date.now(),
+    })
+    added += 1
+  }
+  return added
+}
+
+function walkAudio(dir, out, depth = 0) {
+  if (depth > 4 || out.length > 4000) return
+  let entries = []
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return
+  }
+  for (const e of entries) {
+    const full = path.join(dir, e.name)
+    if (e.isDirectory()) walkAudio(full, out, depth + 1)
+    else if (AUDIO_EXT.includes(path.extname(e.name).replace('.', '').toLowerCase())) out.push(full)
+  }
+}
+
+ipcMain.handle('silk:music:list', async () => {
+  const store = loadMusic()
+  // 顺手标出已经不在了的歌（文件被挪走/删掉）
+  const tracks = store.tracks.map((t) => ({ ...t, missing: !fs.existsSync(t.path) }))
+  return { ok: true, tracks }
+})
+
+ipcMain.handle('silk:music:add', async (_e, { mode = 'files' } = {}) => {
+  const store = loadMusic()
+  const owner = BrowserWindow.getFocusedWindow() ?? win
+  const picked = await dialog.showOpenDialog(owner ?? undefined, {
+    title: mode === 'folder' ? '选一个装着歌的文件夹' : '选几首歌',
+    properties: mode === 'folder' ? ['openDirectory'] : ['openFile', 'multiSelections'],
+    filters: mode === 'folder' ? undefined : [{ name: '音频', extensions: AUDIO_EXT }],
+  })
+  if (picked.canceled || !picked.filePaths.length) return { ok: true, added: 0, tracks: store.tracks }
+  const paths = []
+  for (const p of picked.filePaths) {
+    if (mode === 'folder') walkAudio(p, paths)
+    else paths.push(p)
+  }
+  const added = addPaths(store, paths)
+  saveMusic(store)
+  console.log(`[music] +${added} 首（${mode}）`)
+  return { ok: true, added, tracks: store.tracks }
+})
+
+// 直接给路径加歌（拖拽 / 冒烟测试用，也留给以后的「从命令行加」）
+ipcMain.handle('silk:music:addPaths', async (_e, { paths = [] } = {}) => {
+  const store = loadMusic()
+  const added = addPaths(store, paths)
+  saveMusic(store)
+  return { ok: true, added, tracks: store.tracks }
+})
+
+ipcMain.handle('silk:music:remove', async (_e, { id }) => {
+  const store = loadMusic()
+  store.tracks = store.tracks.filter((t) => t.id !== id)
+  saveMusic(store)
+  return { ok: true, tracks: store.tracks }
+})
+
+ipcMain.handle('silk:music:rename', async (_e, { id, title }) => {
+  const store = loadMusic()
+  for (const t of store.tracks) {
+    if (t.id === id) t.title = String(title || '').trim() || titleOf(t.path)
+  }
+  saveMusic(store)
+  return { ok: true, tracks: store.tracks }
+})
+
+function mediaPath(request) {
+  // silkmedia://local/<base64url(绝对路径)>
+  const u = new URL(request.url)
+  const key = u.pathname.replace(/^\/+/, '')
+  try {
+    return Buffer.from(key, 'base64url').toString('utf8')
+  } catch {
+    return ''
+  }
+}
+
+function registerMediaProtocol() {
+  protocol.handle('silkmedia', (request) => {
+    const file = mediaPath(request)
+    if (!file || !fs.existsSync(file)) return new Response('not found', { status: 404 })
+    let stat
+    try {
+      stat = fs.statSync(file)
+    } catch {
+      return new Response('not readable', { status: 403 })
+    }
+    const type = MIME[path.extname(file).replace('.', '').toLowerCase()] || 'application/octet-stream'
+    const range = request.headers.get('range')
+    if (range) {
+      const m = /bytes=(\d*)-(\d*)/.exec(range)
+      if (m) {
+        const start = m[1] ? Number(m[1]) : 0
+        const end = m[2] ? Math.min(Number(m[2]), stat.size - 1) : stat.size - 1
+        if (start <= end) {
+          const stream = fs.createReadStream(file, { start, end })
+          return new Response(Readable.toWeb(stream), {
+            status: 206,
+            headers: {
+              'Content-Type': type,
+              'Content-Length': String(end - start + 1),
+              'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+              'Accept-Ranges': 'bytes',
+            },
+          })
+        }
+      }
+    }
+    return new Response(Readable.toWeb(fs.createReadStream(file)), {
+      status: 200,
+      headers: { 'Content-Type': type, 'Content-Length': String(stat.size), 'Accept-Ranges': 'bytes' },
+    })
+  })
+}
+
+/** 给渲染进程用的 silkmedia URL（preload 里也拼一份，主进程这份留给日志/调试） */
+function mediaUrl(file) {
+  return `silkmedia://local/${Buffer.from(file, 'utf8').toString('base64url')}`
+}
 
 // 单次请求：GET / POST，明文返回，状态码透传给渲染进程
 ipcMain.handle('emyth:request', async (_e, { url, method = 'GET', headers = {}, body = null }) => {
