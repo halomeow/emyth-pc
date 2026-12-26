@@ -1,4 +1,18 @@
-import type { Conn, Conversation, ConversationListItem, Drive, ImportStats, Now, Paged, Part } from './types'
+import type {
+  AssistantSummary,
+  Conn,
+  Conversation,
+  ConversationListItem,
+  Drive,
+  FavoriteItem,
+  ImportStats,
+  MemoryItem,
+  Now,
+  Paged,
+  Part,
+  Rites,
+  Stats,
+} from './types'
 
 type Req = { url: string; method?: string; headers?: Record<string, string>; body?: string | null }
 type Res = { ok: boolean; status: number; text: string; error?: string }
@@ -298,4 +312,25 @@ export async function xinchaoDrives(base: string, token: string): Promise<Drive[
   } catch {
     return []
   }
+}
+
+
+// ——— 记忆柜 / 收藏 / 烛火账 / 伴生 / 咒文（全部来自手机，桌面不落库）———
+
+export const getMemories = (conn: Conn) => getJson<MemoryItem[]>(conn, '/api/memory')
+export const deleteMemory = (conn: Conn, id: number) => postAction(conn, `/api/memory/${id}/delete`)
+
+export const getFavorites = (conn: Conn) => getJson<FavoriteItem[]>(conn, '/api/favorites')
+export const deleteFavorite = (conn: Conn, id: string) => postAction(conn, '/api/favorites/delete', { id })
+
+export const getStats = (conn: Conn) => getJson<Stats>(conn, '/api/stats')
+export const getAssistants = (conn: Conn) => getJson<AssistantSummary[]>(conn, '/api/assistants')
+export const getRites = (conn: Conn) => getJson<Rites>(conn, '/api/rites')
+export const switchAssistant = (conn: Conn, assistantId: string) =>
+  postAction(conn, '/api/settings/assistant', { assistantId })
+
+/** 手机 assets 里的音频：<audio> 加不了鉴权头，用 query 令牌（服务端认 access_token 参数） */
+export function assetUrl(conn: Conn, path: string): string {
+  const q = conn.token ? `?access_token=${encodeURIComponent(conn.token)}` : ''
+  return `${conn.base}/api/assets/${path.split('/').map(encodeURIComponent).join('/')}${q}`
 }

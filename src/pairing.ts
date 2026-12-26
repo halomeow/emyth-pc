@@ -4,7 +4,9 @@
 //
 //   emyth://pair/v1/<base64url({"v":1,"e":[...],"c":"...","x":epoch秒,"n":"手机名","i":"邀请id"})>
 //
+/** 新前缀；老码（手机 build-148 上生成的）也照收，见 ACCEPTED_SCHEMES */
 export const PAIR_SCHEME = 'emyth://pair/'
+export const PAIR_SCHEMES = ['silvermint://pair/', 'emyth://pair/']
 export const PAIR_VERSION = 1
 export const PAIR_TTL_SEC = 600
 const MAX_CODE_BYTES = 2048
@@ -74,9 +76,13 @@ export function parsePair(input: string, nowMs = Date.now()): PairResult {
   if (!text) return { ok: false, code: 'format', error: '连接码是空的' }
   if (text.length > MAX_CODE_BYTES) return { ok: false, code: 'format', error: '连接码太长，可能没复制全' }
   if (/^operit:\/\//i.test(text)) return { ok: false, code: 'format', error: '这是 Operit2 的连接码，Emyth 认不了' }
-  if (!text.toLowerCase().startsWith(PAIR_SCHEME)) return { ok: false, code: 'format', error: '不是 Emyth 的连接码（应以 emyth://pair/ 开头）' }
+  const lower = text.toLowerCase()
+  const scheme = PAIR_SCHEMES.find((x) => lower.startsWith(x))
+  if (!scheme) {
+    return { ok: false, code: 'format', error: '不是 Silvermint 的连接码（应以 silvermint://pair/ 或 emyth://pair/ 开头）' }
+  }
 
-  const rest = text.slice(PAIR_SCHEME.length)
+  const rest = text.slice(scheme.length)
   const slash = rest.indexOf('/')
   if (slash < 0) return { ok: false, code: 'format', error: '连接码缺版本段' }
   const versionTag = rest.slice(0, slash)

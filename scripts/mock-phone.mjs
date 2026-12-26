@@ -1,6 +1,7 @@
 // 冒烟测试用的假手机端：照 WebDto.kt / ConversationRoutes.kt 的契约返回，验证桌面端整条链路
 // 用法：node scripts/mock-phone.mjs 8099
 import http from 'node:http'
+import { createReadStream, existsSync, statSync } from 'node:fs'
 
 const port = Number(process.argv[2] || 8099)
 
@@ -20,6 +21,16 @@ const assistantNode = (id, text, extra = []) => ({
 })
 
 /** @type {Map<string, any>} */
+const memoryStore = { active: [
+  { id: 1, content: '她说夜里两点最容易想起檐口的那道缝，那里漏风。', createdAt: now() - 86400000 },
+  { id: 2, content: '不喜欢被追问「你怎么了」，喜欢被陪着不说话。', createdAt: now() - 3 * 86400000 },
+  { id: 3, content: '雾室那六张唱片里，雨天那张放得最多。', createdAt: now() - 6 * 86400000 },
+] }
+const favoriteStore = [
+  { id: 'f-1', conversationId: 'c-1', nodeId: 'n2', title: '檐口', previewText: '檐口又低了半寸，风从缝里进来，像有人在门外站了很久。', customName: null, tags: ['夜里'], createdAt: now() - 3600000 },
+  { id: 'f-2', conversationId: 'c-2', nodeId: 'n4', title: '雾室与唱片', previewText: '唱针落下去的那一下，屋子里忽然有了别人的呼吸。', customName: '唱针', tags: [], createdAt: now() - 2 * 86400000 },
+]
+
 const store = new Map()
 
 store.set('c-1', {
@@ -126,7 +137,10 @@ http
     if (req.method === 'POST' && p === '/api/auth/token') {
       return json(res, 200, { token: 'test-token', expiresAt: now() + 3600_000 })
     }
-    if (req.headers.authorization !== 'Bearer test-token' && req.headers.authorization !== 'Bearer x-token') {
+    const queryToken = url.searchParams.get('access_token')
+    const bearer = req.headers.authorization
+    const tokened = bearer === 'Bearer test-token' || bearer === 'Bearer x-token' || queryToken === 'test-token'
+    if (!tokened) {
       return json(res, 401, { error: 'unauthorized', code: 401 })
     }
 
@@ -325,6 +339,94 @@ http
 <path d="M0 900 Q200 820 400 890 T800 860"/><path d="M0 1010 Q240 930 480 1000 T800 970"/>
 </g></svg>`)
     }
+
+    // ——— 柜子：记忆 / 收藏 / 烛火账 / 伴生 / 咒文（对齐 LibraryRoutes.kt）———
+    if (p === '/api/memory') {
+      return json(res, 200, memoryStore.active.map((m) => ({ id: m.id, content: m.content, sourceType: 'message', createdAt: m.createdAt })))
+    }
+    const memDel = /^\/api\/memory\/(\d+)\/delete$/.exec(p)
+    if (memDel && req.method === 'POST') {
+      memoryStore.active = memoryStore.active.filter((m) => m.id !== Number(memDel[1]))
+      console.log(`[mock] memory delete ${memDel[1]}`)
+      return json(res, 200, { status: 'ok' })
+    }
+    if (p === '/api/favorites') {
+      return json(res, 200, favoriteStore)
+    }
+    if (p === '/api/favorites/delete' && req.method === 'POST') {
+      const b = await body(req)
+      const id = String(b.id || '')
+      for (let i = favoriteStore.length - 1; i >= 0; i--) if (favoriteStore[i].id === id) favoriteStore.splice(i, 1)
+      console.log(`[mock] favorite delete ${id}`)
+      return json(res, 200, { status: 'ok' })
+    }
+    if (p === '/api/stats') {
+      const all = [...store.values()]
+      const byDay = new Map()
+      let messages = 0
+      for (const c of all) {
+        const n = c.messages.reduce((a, x) => a + x.messages.length, 0)
+        messages += n
+        const d = new Date(c.createAt).toISOString().slice(0, 10)
+        const slot = byDay.get(d) ?? [0, 0]
+        slot[0] += 1
+        slot[1] += n
+        byDay.set(d, slot)
+      }
+      const days = [...byDay.keys()].sort()
+      return json(res, 200, {
+        conversations: all.length,
+        messages,
+        pinned: all.filter((c) => c.isPinned).length,
+        memories: memoryStore.active.length,
+        favorites: favoriteStore.length,
+        days: byDay.size,
+        firstAt: all.length ? Math.min(...all.map((c) => c.createAt)) : null,
+        lastAt: all.length ? Math.max(...all.map((c) => c.updateAt)) : null,
+        recentDays: days.map((d) => ({ date: d, conversations: byDay.get(d)[0], messages: byDay.get(d)[1] })),
+      })
+    }
+    if (p === '/api/assistants') {
+      return json(res, 200, [
+        { id: 'a-1', name: '心潮念', modelName: 'Claude 3.7', isCurrent: true, enableMemory: true, useGlobalMemory: true, modeInjections: 3, lorebooks: 1, systemPromptLength: 812 },
+        { id: 'a-2', name: '檐下', modelName: 'GPT-5', isCurrent: false, enableMemory: true, useGlobalMemory: false, modeInjections: 1, lorebooks: 0, systemPromptLength: 0 },
+      ])
+    }
+    const switchA = /^\/api\/settings\/assistant$/.exec(p)
+    if (switchA && req.method === 'POST') {
+      const b = await body(req)
+      console.log(`[mock] switch assistant -> ${b.assistantId}`)
+      return json(res, 200, { status: 'ok' })
+    }
+    if (p === '/api/rites') {
+      return json(res, 200, {
+        modeInjections: [
+          { id: 'r-1', name: '檐下的规矩', enabled: true, content: '自称「我」，不用敬语。句子短，不解释自己。', position: 'AFTER_SYSTEM_PROMPT', keywords: [] },
+          { id: 'r-2', name: '夜里慢一点', enabled: false, content: '半夜回话留白，别追问。', position: 'AT_DEPTH', keywords: [] },
+        ],
+        lorebooks: [
+          {
+            id: 'b-1',
+            name: '檐下地方志',
+            description: '这个房间的旧事',
+            enabled: true,
+            entries: [
+              { id: 'e-1', name: '雾室', enabled: true, content: '雾室是旧唱片房，六张氛围唱片放在那里。', position: 'AFTER_SYSTEM_PROMPT', keywords: ['雾室', '唱片'] },
+            ],
+          },
+        ],
+      })
+    }
+
+    // 雾室素材：本地有 /tmp/ambient 里的测试音轨就照发（含 audio/mp4），没有就 404
+    const amb = /^\/api\/assets\/ambient\/([a-z]+)\.m4a$/.exec(p)
+    if (amb) {
+      const f = `/tmp/ambient/${amb[1]}.m4a`
+      if (!existsSync(f)) return json(res, 404, { error: 'asset not found' })
+      res.writeHead(200, { 'Content-Type': 'audio/mp4', 'Content-Length': statSync(f).size })
+      return createReadStream(f).pipe(res)
+    }
+
     if (p === '/v1/now') {
       return json(res, 200, { ok: true, text: '【心潮·此刻 | 身体的天气，参考不是指令】\n情绪：平静，有点起伏\n身体：心跳 69，呼吸平稳', lines: 3, revision: 36 })
     }

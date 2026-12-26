@@ -61,3 +61,68 @@ export type ImportStats = {
   hasSettings: boolean
   entries: number
 }
+
+// ——— 桌面端各个「柜子」用的契约（对应手机端 web/dto/LibraryDto.kt）———
+
+export type MemoryItem = {
+  id: number
+  content: string
+  sourceType: string
+  createdAt: number
+}
+
+export type FavoriteItem = {
+  id: string
+  conversationId: string
+  nodeId: string
+  title: string
+  previewText: string
+  customName?: string | null
+  tags: string[]
+  createdAt: number
+}
+
+export type StatDay = { date: string; conversations: number; messages: number }
+
+export type Stats = {
+  conversations: number
+  messages: number
+  pinned: number
+  memories: number
+  favorites: number
+  days: number
+  firstAt: number | null
+  lastAt: number | null
+  recentDays: StatDay[]
+}
+
+export type AssistantSummary = {
+  id: string
+  name: string
+  modelName?: string | null
+  isCurrent: boolean
+  enableMemory: boolean
+  useGlobalMemory: boolean
+  modeInjections: number
+  lorebooks: number
+  systemPromptLength: number
+}
+
+export type Rite = {
+  id: string
+  name: string
+  enabled: boolean
+  content: string
+  position: string
+  keywords: string[]
+}
+
+export type Lorebook = {
+  id: string
+  name: string
+  description: string
+  enabled: boolean
+  entries: Rite[]
+}
+
+export type Rites = { modeInjections: Rite[]; lorebooks: Lorebook[] }

@@ -1,20 +1,21 @@
-# Emyth · 桌面端
+# Silvermint · 桌面端
 
-Emyth 的 PC 客户端。**不复制数据、不做双库合并**：会话、模型、记忆、心潮都还在你手机上跑，桌面端只是第二个客户端，通过手机内置的 Web API 读写同一份数据。
+Silvermint 的 PC 客户端（下文把 Android 那半叫 **app**，这半边叫 **pc**）。**不复制数据、不做双库合并**：会话、模型、记忆、心潮都还在你手机上跑，桌面端只是第二个客户端，通过手机内置的 Web API 读写同一份数据。
 
 这个选择来自对手机端的实测：`WebApiModule.kt:142-186` 已经暴露 `/api`（JWT 或密码两种鉴权），`ConversationRoutes.kt:241` 能远程发消息、`:132` 有 SSE 失效流。桌面端因此只需要一个壳 + 一套界面，不需要新的同步协议。
 
-## 当前范围（v1）
+## 当前范围
 
+- 主页只是「进来」+「柜子菜单」，不铺任何聊天内容；点哪块牌子进哪一页
 - 连接手机（地址 + 访问密码换 JWT），断线可见
-- 会话列表 / 标题搜索 / SSE 自动刷新
-- 电脑上「新对话」，消息写回手机（见下节）
+- 会话列表 / 标题搜索 / SSE 自动刷新；电脑上「新对话」消息直接写回手机
 - 手机不在线时的兜底：导入备份 zip 只读浏览（只在连接页出现，不是一个模式）
-- 打开会话、渲染节点树（按 `selectIndex` 取当前分支）、发消息、生成中轮询
-- 心潮面板：`/v1/now` 此刻 + `/v1/drives` 十二驱力
+- 打开会话、渲染节点树（按 `selectIndex` 取当前分支）、发消息、分支出图
+- 柜子：记忆柜（读 + 删）、烛火账（现算的账）、伴生（看 + 换人说话）、收藏（读 + 删 + 点回原会话）、咒文（只读注入与世界书）、心潮（`/v1/now` + 驱力）
+- 音乐：app `assets/ambient` 那六条雾室氛围声，直接当音轨流过来播
 - 银调衬线排版，无圆角、无阴影、只用发丝线分隔
 
-**刻意不做**（按决定砍掉或属 Android 专属）：健康/Gadgetbridge 数据、悬浮球、灵动岛、无障碍触发、语音通话、工作台、本地音乐播放、雾室环境音（ExoPlayer 无桌面等价物，后续用 Web Audio 单独补）。
+**刻意不做**：健康/Gadgetbridge 数据、悬浮球、灵动岛、无障碍触发、语音通话、工坊（proot 工作区跑在 Android 上）、玩具箱（本地 html 玩具）、「私语唱片」里手机本地的歌（文件留在手机）。
 
 ## 电脑上开的新对话，直接落回手机
 
@@ -56,7 +57,7 @@ EMYTH_DEV=1 npm run electron
 
 ## 连接码（手机 → 电脑）
 
-连接页第一格是「连接码」：手机端显示一段 `emyth://pair/v1/…`，电脑端粘贴即可，不用记 IP、不用手输口令。格式是前缀 + base64url(JSON)，字段与约束见 [docs/pairing-code.md](docs/pairing-code.md)；口令随码一次性、10 分钟过期，换 JWT 后作废。
+连接页第一格是「连接码」：手机端显示一段 `emyth://pair/v1/…`（app 那边的前缀暂时没改），电脑端粘贴即可——解析同时收 `silvermint://pair/` 与 `emyth://pair/` 两种前缀，所以手里已经在用的老码不会作废，不用记 IP、不用手输口令。格式是前缀 + base64url(JSON)，字段与约束见 [docs/pairing-code.md](docs/pairing-code.md)；口令随码一次性、10 分钟过期，换 JWT 后作废。
 
 - 解析在 `src/pairing.ts`（无依赖，base64/zlib 都是平台内置），断言 `npm run test:pairing`（19 条，含"手机端未设口令 → 空串"）
 - 手工生成一段码：`npm run pair-code -- 192.168.1.23:8080 4f7a2c 600`
@@ -65,14 +66,30 @@ EMYTH_DEV=1 npm run electron
 
 ## 主页（檐下）
 
-打开就是主页，不是直接掉进某段会话：左边是「今晚接着哪一段」——一块金属相框式的 `Enter the Dream`（进最近一段）、一块虚线小牌（新开一段），下面是心潮的此刻与五项驱力；右边是「近来的」——置顶的钉码与最近条目；底部一行「同一局域网 · 同一份真源」（备份模式会写成「只读快照」）。
+打开就是主页，但**主页只是一张目录**：不列会话、不铺聊天内容。
 
-- 助手壁纸：手机端「助手 → 背景」设的那张会取过来铺在纸面底下（主页一层，会话区另垫一层薄纸保可读），走新端点 `GET /api/settings/assistant` + `/api/files/path/…`，取图在 `emyth:image` IPC 里转成 data URL（`<img>` 发不出鉴权头）
-- 顶栏 `查找` 直接跳到会话视图并聚焦搜索框，`连接设置`、`导入备份` 同位
-- 侧栏右上 `Emyth` 与侧栏底部 `回主页` 都能回来
-- 会话列表里点任意一条、或主页里点任意一条，都先进会话视图
+- 左边只留三块牌子：`Enter the Dream`（进对话层，默认落在最近一段）、`新开一段`、`查找`
+- 右上「柜子」八格：记忆柜 / 烛火账 / 伴生 / 收藏 / 音乐 / 咒文 / 心潮 / 机枢（机枢就是连接设置）
+- 底部一行「同一局域网 · 同一份真源」（备份模式写成「只读快照」）
+- 每页顶部只有一颗「←」回主页，正文用同一种纸面卡片，不掺会话列表
 
-截图：[docs/screenshot-home.png](docs/screenshot-home.png)
+截图：[docs/screenshot-home-menu.png](docs/screenshot-home-menu.png)
+
+## 柜子（都只读手机那一份，pc 不落库）
+
+| 页 | 做什么 | 端点 |
+| --- | --- | --- |
+| 记忆柜 | 列出当前伴生记住的事，可删；可本地过滤 | `GET /api/memory`、`POST /api/memory/{id}/delete` |
+| 烛火账 | 会话数、来回句数、有灯天数、记忆/收藏/钉住数、近 30 天柱状 | `GET /api/stats` |
+| 伴生 | 列助手（模型、记忆范围、注入/世界书数），可换当前伴生说话 | `GET /api/assistants`、`POST /api/settings/assistant` |
+| 收藏 | 收藏的句子，点一下回原会话并滚到那个节点 | `GET /api/favorites`、`POST /api/favorites/{id}/delete` |
+| 咒文 | 模式注入 + 世界书条目（只读展开） | `GET /api/rites` |
+| 音乐 | 雾室六张：`assets/ambient/{rain,forest,sea,cafe,thunder,train}.m4a` 流过来播 | `GET /api/assets/…`（`access_token` 走 query） |
+| 心潮 | `/v1/now` 与五条驱力，30 秒一拉 | 心潮服务（18110） |
+
+app 侧这批端点在新文件 `web/routes/LibraryRoutes.kt`（DTO 在 `web/dto/LibraryDto.kt`），装配在 `WebApiModule.kt` 两处分支；顺带给 `assetsRoutes` 补了 `audio/mp4`、`audio/mpeg` 这类 Content-Type，否则 `.m4a` 会以 `octet-stream` 发出来、`<audio>` 不肯放。
+
+截图：[docs/screenshot-memory.png](docs/screenshot-memory.png)、[docs/screenshot-ledger.png](docs/screenshot-ledger.png)、[docs/screenshot-companion.png](docs/screenshot-companion.png)、[docs/screenshot-rite.png](docs/screenshot-rite.png)、[docs/screenshot-music.png](docs/screenshot-music.png)
 
 ## 聊天能做什么
 
@@ -106,7 +123,9 @@ scripts/make-fake-backup.mjs 生成同构备份包，离线冒烟用
 src/api.ts            手机 API + 心潮 API 客户端
 src/types.ts          与 WebDto.kt 对应的类型
 src/md.tsx            极简 markdown 渲染（零依赖）
-src/App.tsx           连接页 / 会话列表 / 聊天 / 心潮三栏
+src/pages/            柜子各页：Frame（页面框）+ Memory / Ledger / Companion / Favorite / Music / Rite / Tide
+src/Home.tsx          主页：三块牌子 + 八格柜子菜单
+src/App.tsx           连接页 / 会话列表 / 聊天 / 柜子路由
 src/styles.css        银调衬线视觉
 ```
 

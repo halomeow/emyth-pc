@@ -1,74 +1,73 @@
-// 桌面端主页：一屏看清「接着哪一段」「新开一段」「最近发生过什么」。
-// 数据全部来自手机端（或备份快照），这里不另存一份。
+// 桌面端主页：只放「进来」和「去哪」两件事。
+// 不列会话、不铺聊天内容——想看哪一柜，点那块牌子进那一页。
+// 数据全部来自手机那一份，这里不另存。
 import React from 'react'
-import type { ConversationListItem, Drive, Now } from './types'
 
-function rel(ts: number) {
-  const d = Date.now() - ts
-  const m = Math.floor(d / 60000)
-  if (m < 1) return '刚刚'
-  if (m < 60) return `${m} 分钟前`
-  const h = Math.floor(m / 60)
-  if (h < 24) return `${h} 小时前`
-  const day = Math.floor(h / 24)
-  if (day < 30) return `${day} 天前`
-  return new Date(ts).toLocaleDateString('zh-CN')
+type Tile = {
+  key: string
+  cn: string
+  en: string
+  note: string
 }
 
+const TILES: Tile[] = [
+  { key: 'memory', cn: '记忆柜', en: 'MEMORY', note: '助手记下的事' },
+  { key: 'ledger', cn: '烛火账', en: 'LEDGER', note: '点过多少盏灯' },
+  { key: 'companion', cn: '伴生', en: 'COMPANION', note: '谁在说话' },
+  { key: 'favorite', cn: '收藏', en: 'FAVORITE', note: '收起来的句' },
+  { key: 'music', cn: '音乐', en: 'MUSIC', note: '雾室六张' },
+  { key: 'rite', cn: '咒文', en: 'RITES', note: '注入与世界书' },
+  { key: 'tide', cn: '心潮', en: 'TIDE', note: '此刻的念' },
+  { key: 'pact', cn: '机枢', en: 'PACT', note: '连接与设置' },
+]
+
 type Props = {
-  items: ConversationListItem[]
   mode: 'live' | 'offline'
   live: 'open' | 'closed' | 'error' | 'idle'
+  count: number
+  note: string
   imported: number | null
-  onOpen: (id: string) => void
-  onNew: () => void
-  onConnect: () => void
-  onImport: () => void
-  onSearch: () => void
   importBusy: boolean
   offlineReady: boolean
-  note: string
-  now: Now | null
-  drives: Drive[]
   wallpaper: string | null
   wallOpacity: number
+  assistantName: string
+  onEnterChat: () => void
+  onNew: () => void
+  onSearch: () => void
+  onConnect: () => void
+  onImport: () => void
+  onTile: (key: string) => void
 }
 
 export function Home({
-  items,
   mode,
   live,
+  count,
+  note,
   imported,
-  onOpen,
-  onNew,
-  onConnect,
-  onImport,
-  onSearch,
   importBusy,
   offlineReady,
-  note,
-  now,
-  drives,
   wallpaper,
   wallOpacity,
+  assistantName,
+  onEnterChat,
+  onNew,
+  onSearch,
+  onConnect,
+  onImport,
+  onTile,
 }: Props) {
-  const pinned = items.filter((i) => i.isPinned)
-  const recent = items.filter((i) => !i.isPinned).slice(0, 8)
-  const last = items[0]
-
   return (
     <div className="home">
       {wallpaper ? <div className="wp" style={{ backgroundImage: `url("${wallpaper}")`, opacity: wallOpacity }} /> : null}
       <header className="home-top">
-        <div className="wordmark">Emyth</div>
+        <div className="wordmark">Silvermint</div>
         <div className="home-state">
           <span className={`dot ${mode === 'offline' ? 'closed' : live}`} />
-          {mode === 'offline' ? '备份快照 · 只读' : live === 'open' ? '手机端 · 已连' : '手机端 · 断开'}
+          {mode === 'offline' ? '备份快照 · 只读' : live === 'open' ? `${assistantName || '手机端'} · 已连` : '手机端 · 断开'}
         </div>
         <div className="home-keys">
-          <button className="ghost" onClick={onSearch} disabled={mode === 'offline'}>
-            查找
-          </button>
           <button className="ghost" onClick={onConnect}>
             连接设置
           </button>
@@ -83,84 +82,46 @@ export function Home({
       <main className="home-body">
         <section className="home-hero">
           <div className="hero-eyebrow">THE QUIET ROOM · 檐下</div>
-          <div className="hero-line">今晚接着哪一段</div>
+          <div className="hero-line">
+            {count > 0 ? `那里存着 ${count} 段` : '还空着，等你开第一段'}
+          </div>
           <div className="hero-sub">
             电脑上说的每一句都直接落回手机那一份。
             <br />
             这里没有第二份数据，也不需要合并。
           </div>
-          <div className="hero-xin">
-            <div className="sec-head tight">
-              <span className="sec-cn">心潮 · 此刻</span>
-              <span className="sec-en">TIDE</span>
-            </div>
-            {now ? (
-              <pre className="xin-text">{now.text}</pre>
-            ) : (
-              <div className="xin-off">连不上心潮（地址与令牌在「连接设置」里）</div>
-            )}
-            {drives.length ? (
-              <div className="xin-drives">
-                {drives.map((d) => (
-                  <div className="xin-drive" key={d.key}>
-                    <span className="xin-name">{d.name}</span>
-                    <span className="xin-bar">
-                      <i style={{ width: `${Math.min(100, Math.max(0, (d.level ?? 0) * 100))}%` }} />
-                    </span>
-                    <span className="xin-lv">{Math.round((d.level ?? 0) * 100)}</span>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-          </div>
 
           <div className="hero-plates">
-            <button className="plate" onClick={() => (last ? onOpen(last.id) : onNew())} disabled={mode === 'offline' && !last}>
+            <button className="plate" onClick={onEnterChat} disabled={mode === 'offline' && count === 0}>
               <span className="plate-script">Enter the Dream</span>
-              <span className="plate-note">
-                {last ? `进入 · ${last.title || '未命名'}` : '开始第一段'}
-              </span>
+              <span className="plate-note">进入对话层</span>
             </button>
             <button className="plate thin" onClick={onNew} disabled={mode === 'offline'}>
               <span className="plate-thin">新开一段</span>
               <span className="plate-note">手机端会一起建</span>
             </button>
+            <button className="plate thin" onClick={onSearch} disabled={mode === 'offline'}>
+              <span className="plate-thin">查找</span>
+              <span className="plate-note">标题与正文</span>
+            </button>
           </div>
           {note && !note.startsWith('已连上') ? <div className="hint home-hint">{note}</div> : null}
         </section>
 
-        <section className="home-recent">
+        <section className="home-menu">
           <div className="sec-head">
-            <span className="sec-cn">近来的</span>
-            <span className="sec-en">RECENT</span>
-            <span className="sec-count">{items.length} 段</span>
+            <span className="sec-cn">柜子</span>
+            <span className="sec-en">THE CABINETS</span>
           </div>
-
-          {pinned.length ? (
-            <div className="pin-strip">
-              {pinned.map((it) => (
-                <button key={it.id} className="pin-chip" onClick={() => onOpen(it.id)}>
-                  <span className="pin-mark">钉</span>
-                  {it.title || '未命名'}
-                </button>
-              ))}
-            </div>
-          ) : null}
-
-          {recent.length ? (
-            recent.map((it) => (
-              <button key={it.id} className="recent-row" onClick={() => onOpen(it.id)}>
-                <span className="recent-title">{it.title || '未命名'}</span>
-                <span className="recent-meta">
-                  {it.isGenerating ? '正在写…' : rel(it.updateAt)}
-                </span>
+          <div className="tiles">
+            {TILES.map((t) => (
+              <button className="tile" key={t.key} onClick={() => onTile(t.key)}>
+                <span className="tile-cn">{t.cn}</span>
+                <span className="tile-en">{t.en}</span>
+                <span className="tile-note">{t.note}</span>
               </button>
-            ))
-          ) : (
-            <div className="home-empty">
-              {mode === 'offline' ? '这份备份里没有会话' : '还没有会话。点「新开一段」，它会在手机上一起建好。'}
-            </div>
-          )}
+            ))}
+          </div>
         </section>
       </main>
 

@@ -27,6 +27,12 @@ const js = (expression) =>
 
 const log = (label, got) => console.log(`${label}: ${got}`)
 
+// 0. 主页现在只是菜单：先回主页，再进对话层（Enter the Dream）
+await js(`document.querySelector('.back')?.click(); 'ok'`)
+await sleep(900)
+await js(`document.querySelector('.plate').click(); 'ok'`)
+await sleep(1400)
+
 // 1. 打开有两条分支的会话
 await js(`[...document.querySelectorAll('.row')].find(r => r.textContent.includes('雾室与唱片')).click(); 'ok'`)
 await sleep(1200)

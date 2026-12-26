@@ -27,6 +27,13 @@ import type { AssistantInfo, MessageHit } from './api'
 import { Markdown } from './md'
 import { parsePair } from './pairing'
 import { Home } from './Home'
+import { MemoryPage } from './pages/Memory'
+import { LedgerPage } from './pages/Ledger'
+import { CompanionPage } from './pages/Companion'
+import { FavoritePage } from './pages/Favorite'
+import { MusicPage } from './pages/Music'
+import { RitePage } from './pages/Rite'
+import { TidePage } from './pages/Tide'
 import { Scan } from './Scan'
 
 type Saved = {
@@ -86,12 +93,16 @@ export default function App() {
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [live, setLive] = useState<'open' | 'closed' | 'error' | 'idle'>('idle')
+  // 失效流断线后每隔几秒重新挂一次，靠它把「断开」自己修回来
+  const [liveNonce, setLiveNonce] = useState(0)
   const [now, setNow] = useState<Now | null>(null)
   const [drives, setDrives] = useState<Drive[]>([])
   const [mode, setMode] = useState<'live' | 'offline'>('live')
   const [fresh, setFresh] = useState<string | null>(null)
   const [streamNonce, setStreamNonce] = useState(0)
-  const [view, setView] = useState<'home' | 'chat'>('home')
+  const [view, setView] = useState<
+    'home' | 'chat' | 'memory' | 'ledger' | 'companion' | 'favorite' | 'music' | 'rite' | 'tide'
+  >('home')
   const searchRef = useRef<HTMLInputElement | null>(null)
   const modeRef = useRef<'live' | 'offline'>('live')
   const [assistant, setAssistant] = useState<AssistantInfo | null>(null)
@@ -261,18 +272,30 @@ export default function App() {
     [conn, imported, refreshList],
   )
 
-  // 列表失效信号：手机端每次会话内容变化都会推 invalidate
+  // 列表失效信号：手机端每次会话内容变化都会推 invalidate。
+  // 断了就自己重来：手机可能锁屏、切网、或者在重启 Web 服务，
+  // 不能因为一条流断了就让桌面端一直显示「断开」。
   useEffect(() => {
-    if (!conn) return
+    if (!conn || mode !== 'live') return
+    let retry: number | null = null
     const off = watchInvalidate(
       conn,
       () => {
         void refreshList()
       },
-      (s) => setLive(s),
+      (s) => {
+        setLive(s)
+        if (s === 'closed' || s === 'error') {
+          if (retry) window.clearTimeout(retry)
+          retry = window.setTimeout(() => setLiveNonce((n) => n + 1), 4000)
+        }
+      },
     )
-    return off
-  }, [conn, refreshList])
+    return () => {
+      if (retry) window.clearTimeout(retry)
+      off()
+    }
+  }, [conn, refreshList, mode, liveNonce])
 
   const loadConv = useCallback(
     async (id: string) => {
@@ -457,27 +480,27 @@ export default function App() {
     if (d.length) setDrives(d)
   }, [saved.xBase, saved.xToken])
 
+  // 助手（名字 / 壁纸）：换人说话以后要重新拉一次，壁纸跟着换
+  const loadAssistant = useCallback(async (target: Conn | null) => {
+    if (!target) {
+      setAssistant(null)
+      setWallpaper(null)
+      return
+    }
+    try {
+      const a = await getAssistant(target)
+      setAssistant(a)
+      setWallpaper(await loadBackground(target, a))
+    } catch {
+      setAssistant(null)
+      setWallpaper(null)
+    }
+  }, [])
+
   useEffect(() => {
     if (!conn || mode !== 'live') return
-    let alive = true
-    void (async () => {
-      try {
-        const a = await getAssistant(conn)
-        if (!alive) return
-        setAssistant(a)
-        const img = await loadBackground(conn, a)
-        if (alive) setWallpaper(img)
-      } catch {
-        if (alive) {
-          setAssistant(null)
-          setWallpaper(null)
-        }
-      }
-    })()
-    return () => {
-      alive = false
-    }
-  }, [conn, mode])
+    void loadAssistant(conn)
+  }, [conn, mode, loadAssistant])
 
   useEffect(() => {
     if (!conn) return
@@ -510,13 +533,13 @@ export default function App() {
           />
         ) : null}
         <div className="connect-card">
-          <div className="wordmark">Emyth</div>
+          <div className="wordmark">Silvermint</div>
           <div className="tagline">桌面端不复制数据，只连你自己的手机。</div>
           <label className="field">
-            <span>连接码（手机端「Web 服务器 → 连接电脑」里复制的 emyth://pair/… ）</span>
+            <span>连接码（手机端「Web 服务器 → 连接电脑」里复制的那段 silvermint://pair/… ）</span>
             <input
               value={pairCode}
-              placeholder="emyth://pair/v1/…"
+              placeholder="silvermint://pair/v1/… 或 emyth://pair/v1/…"
               onChange={(e) => setPairCode(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') void connectByCode(pairCode)
@@ -598,20 +621,75 @@ export default function App() {
 
   const wallAlpha = assistant ? Math.min(0.42, Math.max(0.1, assistant.backgroundOpacity * 0.42)) : 0
 
+  if (view !== 'home' && view !== 'chat') {
+    const common = {
+      conn: mode === 'live' ? conn : null,
+      offline: mode === 'offline',
+      onBack: () => setView('home'),
+      wallpaper: wallpaper,
+      wallOpacity: wallAlpha,
+    }
+    const liveConn = mode === 'live' ? conn : null
+    if (view === 'memory') return <MemoryPage {...common} />
+    if (view === 'ledger') return <LedgerPage {...common} />
+    if (view === 'favorite')
+      return (
+        <FavoritePage
+          {...common}
+          onOpen={(conversationId, nodeId) => {
+            pendingNode.current = nodeId
+            setFresh(null)
+            setActiveId(conversationId)
+            setView('chat')
+          }}
+        />
+      )
+    if (view === 'companion')
+      return (
+        <CompanionPage
+          {...common}
+          onSwitched={() => {
+            void loadAssistant(liveConn)
+          }}
+        />
+      )
+    if (view === 'music') return <MusicPage {...common} />
+    if (view === 'rite') return <RitePage {...common} />
+    if (view === 'tide')
+      return (
+        <TidePage
+          {...common}
+          xBase={saved.xBase}
+          xToken={saved.xToken}
+          onOpenSettings={() => {
+            setConn(null)
+            setNote('')
+          }}
+        />
+      )
+  }
+
   if (view === 'home') {
     return (
       <Home
-        items={items}
         mode={mode}
         live={live}
-        imported={imported ? imported.stats.conversations : null}
+        count={items.length}
         note={note}
+        imported={imported ? imported.stats.conversations : null}
         importBusy={importBusy}
         offlineReady={offline.available()}
-        onOpen={(id) => {
-          setFresh(null)
-          setActiveId(id)
-          setView('chat')
+        assistantName={assistant?.name ?? ''}
+        onEnterChat={() => {
+          const last = items[0]
+          if (last) {
+            setFresh(null)
+            setActiveId(last.id)
+            setView('chat')
+          } else {
+            startNew()
+            setView('chat')
+          }
         }}
         onNew={() => {
           startNew()
@@ -626,8 +704,14 @@ export default function App() {
           setView('chat')
           window.setTimeout(() => searchRef.current?.focus(), 60)
         }}
-        now={now}
-        drives={drives}
+        onTile={(key) => {
+          if (key === 'pact') {
+            setConn(null)
+            setNote('')
+            return
+          }
+          setView(key as 'memory' | 'ledger' | 'companion' | 'favorite' | 'music' | 'rite' | 'tide')
+        }}
         wallpaper={wallpaper}
         wallOpacity={wallAlpha}
       />
@@ -642,7 +726,7 @@ export default function App() {
       <aside className="side">
         <div className="side-head">
           <button className="wordmark small wordmark-key" onClick={() => setView('home')} title="回主页">
-            Emyth
+            Silvermint
           </button>
           <span className={`dot ${mode === 'offline' ? 'closed' : live}`} title={mode === 'offline' ? '离线' : live} />
         </div>

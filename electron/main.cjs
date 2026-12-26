@@ -1,4 +1,4 @@
-// Emyth 桌面版主进程：所有网络请求走这里，避开浏览器跨域限制
+// Silvermint 桌面版主进程：所有网络请求走这里，避开浏览器跨域限制
 // （手机端内置 Ktor API 没有开 CORS，渲染进程直接 fetch 会被拦）
 const { app, BrowserWindow, ipcMain, dialog, session } = require('electron')
 const path = require('path')
@@ -15,7 +15,7 @@ function createWindow() {
     minWidth: 880,
     minHeight: 600,
     backgroundColor: '#f5f5f3',
-    title: 'Emyth',
+    title: 'Silvermint',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
