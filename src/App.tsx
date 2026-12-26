@@ -3,6 +3,8 @@ import {
   authHeaders,
   deleteConversation,
   fetchToken,
+  getAssistant,
+  loadBackground,
   getConversation,
   listConversations,
   normalizeBase,
@@ -21,10 +23,11 @@ import {
   offline,
 } from './api'
 import type { Conn, Conversation, ConversationListItem, Drive, ImportStats, Now } from './types'
-import type { MessageHit } from './api'
+import type { AssistantInfo, MessageHit } from './api'
 import { Markdown } from './md'
 import { parsePair } from './pairing'
 import { Home } from './Home'
+import { Scan } from './Scan'
 
 type Saved = {
   phoneBase: string
@@ -91,9 +94,12 @@ export default function App() {
   const [view, setView] = useState<'home' | 'chat'>('home')
   const searchRef = useRef<HTMLInputElement | null>(null)
   const modeRef = useRef<'live' | 'offline'>('live')
+  const [assistant, setAssistant] = useState<AssistantInfo | null>(null)
+  const [wallpaper, setWallpaper] = useState<string | null>(null)
   const [imported, setImported] = useState<{ importedAt: number; stats: ImportStats; source: string } | null>(null)
   const [importBusy, setImportBusy] = useState(false)
   const [pairCode, setPairCode] = useState('')
+  const [scanning, setScanning] = useState(false)
   const [searchMode, setSearchMode] = useState<'title' | 'body'>('title')
   const [hits, setHits] = useState<MessageHit[]>([])
   const [editingTitle, setEditingTitle] = useState(false)
@@ -452,6 +458,28 @@ export default function App() {
   }, [saved.xBase, saved.xToken])
 
   useEffect(() => {
+    if (!conn || mode !== 'live') return
+    let alive = true
+    void (async () => {
+      try {
+        const a = await getAssistant(conn)
+        if (!alive) return
+        setAssistant(a)
+        const img = await loadBackground(conn, a)
+        if (alive) setWallpaper(img)
+      } catch {
+        if (alive) {
+          setAssistant(null)
+          setWallpaper(null)
+        }
+      }
+    })()
+    return () => {
+      alive = false
+    }
+  }, [conn, mode])
+
+  useEffect(() => {
     if (!conn) return
     void pullXinchao()
     const t = window.setInterval(() => void pullXinchao(), 30000)
@@ -471,6 +499,16 @@ export default function App() {
   if (!conn && mode === 'live') {
     return (
       <div className="connect">
+        {scanning ? (
+          <Scan
+            onClose={() => setScanning(false)}
+            onCode={(code) => {
+              setScanning(false)
+              setPairCode(code)
+              void connectByCode(code)
+            }}
+          />
+        ) : null}
         <div className="connect-card">
           <div className="wordmark">Emyth</div>
           <div className="tagline">桌面端不复制数据，只连你自己的手机。</div>
@@ -485,9 +523,14 @@ export default function App() {
               }}
             />
           </label>
-          <button className="primary" disabled={busy || !pairCode.trim()} onClick={() => void connectByCode(pairCode)}>
-            {busy ? '连接中…' : '用连接码连接'}
-          </button>
+          <div className="pair-actions">
+            <button className="primary" disabled={busy || !pairCode.trim()} onClick={() => void connectByCode(pairCode)}>
+              {busy ? '连接中…' : '用连接码连接'}
+            </button>
+            <button className="ghost" onClick={() => setScanning(true)}>
+              扫一扫
+            </button>
+          </div>
           {pairNote ? <div className="hint">{pairNote}</div> : null}
           <div className="split">或者手动填写</div>
           <label className="field">
@@ -553,6 +596,8 @@ export default function App() {
     )
   }
 
+  const wallAlpha = assistant ? Math.min(0.42, Math.max(0.1, assistant.backgroundOpacity * 0.42)) : 0
+
   if (view === 'home') {
     return (
       <Home
@@ -583,12 +628,17 @@ export default function App() {
         }}
         now={now}
         drives={drives}
+        wallpaper={wallpaper}
+        wallOpacity={wallAlpha}
       />
     )
   }
 
   return (
-    <div className="shell">
+    <div className={`shell${wallpaper && mode === 'live' ? ' has-wp' : ''}`}>
+      {wallpaper && mode === 'live' ? (
+        <div className="wp" style={{ backgroundImage: `url("${wallpaper}")`, opacity: wallAlpha }} />
+      ) : null}
       <aside className="side">
         <div className="side-head">
           <button className="wordmark small wordmark-key" onClick={() => setView('home')} title="回主页">
@@ -748,7 +798,7 @@ export default function App() {
               </div>
               <div className="sub">
                 {conv?.isGenerating ? '正在生成' : `${rows.length} 段`} ·{' '}
-                {mode === 'offline' ? '备份快照 · 只读' : '手机端计算'}
+                {mode === 'offline' ? '备份快照 · 只读' : `手机端计算${assistant?.name ? ` · ${assistant.name}` : ''}`}
               </div>
             </header>
             <div className="thread">

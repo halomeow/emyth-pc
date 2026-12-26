@@ -30,6 +30,8 @@ type Props = {
   note: string
   now: Now | null
   drives: Drive[]
+  wallpaper: string | null
+  wallOpacity: number
 }
 
 export function Home({
@@ -47,6 +49,8 @@ export function Home({
   note,
   now,
   drives,
+  wallpaper,
+  wallOpacity,
 }: Props) {
   const pinned = items.filter((i) => i.isPinned)
   const recent = items.filter((i) => !i.isPinned).slice(0, 8)
@@ -54,6 +58,7 @@ export function Home({
 
   return (
     <div className="home">
+      {wallpaper ? <div className="wp" style={{ backgroundImage: `url("${wallpaper}")`, opacity: wallOpacity }} /> : null}
       <header className="home-top">
         <div className="wordmark">Emyth</div>
         <div className="home-state">

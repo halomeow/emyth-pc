@@ -1,6 +1,6 @@
 // Emyth 桌面版主进程：所有网络请求走这里，避开浏览器跨域限制
 // （手机端内置 Ktor API 没有开 CORS，渲染进程直接 fetch 会被拦）
-const { app, BrowserWindow, ipcMain, dialog } = require('electron')
+const { app, BrowserWindow, ipcMain, dialog, session } = require('electron')
 const path = require('path')
 const importer = require('./importer.cjs')
 
@@ -53,6 +53,12 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  // 连接页的「扫一扫」要摄像头：file:// 起的渲染进程默认拿不到 media 权限
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => {
+    cb(permission === 'media')
+  })
+  session.defaultSession.setPermissionCheckHandler((_wc, permission) => permission === 'media')
+
   // 冒烟测试：EMYTH_IMPORT=/path/backup.zip 时先导入，再开窗
   if (process.env.EMYTH_IMPORT) {
     try {
@@ -88,6 +94,23 @@ ipcMain.handle('emyth:request', async (_e, { url, method = 'GET', headers = {}, 
     return { ok: true, status: res.status, text }
   } catch (err) {
     return { ok: false, status: 0, text: '', error: String(err && err.message ? err.message : err) }
+  }
+})
+
+// 图片（助手壁纸）：渲染进程的 <img> 发不出鉴权头，这里取完转成 data URL 再回去
+const imgCache = new Map()
+ipcMain.handle('emyth:image', async (_e, { url, headers = {} }) => {
+  if (imgCache.has(url)) return { ok: true, dataUrl: imgCache.get(url) }
+  try {
+    const res = await fetch(url, { headers, cache: 'no-store' })
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` }
+    const type = res.headers.get('content-type') || 'image/png'
+    const buf = Buffer.from(await res.arrayBuffer())
+    const dataUrl = `data:${type};base64,${buf.toString('base64')}`
+    imgCache.set(url, dataUrl)
+    return { ok: true, dataUrl }
+  } catch (err) {
+    return { ok: false, error: String(err && err.message ? err.message : err) }
   }
 })
 

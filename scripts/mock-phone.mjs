@@ -311,6 +311,20 @@ http
       return json(res, 200, dto(c))
     }
 
+    if (p === '/api/settings/assistant') {
+      return json(res, 200, { id: 'a-1', name: '心潮念', background: 'wall.svg', backgroundOpacity: 0.6 })
+    }
+    if (p === '/api/files/path/wall.svg') {
+      res.writeHead(200, { 'Content-Type': 'image/svg+xml' })
+      return res.end(`<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1200">
+<defs><radialGradient id="g" cx="70%" cy="12%" r="80%">
+<stop offset="0" stop-color="#2a2b30"/><stop offset="0.55" stop-color="#42433f"/><stop offset="1" stop-color="#15161a"/>
+</radialGradient></defs>
+<rect width="800" height="1200" fill="url(#g)"/>
+<g stroke="#7d7f78" stroke-opacity="0.35" fill="none">
+<path d="M0 900 Q200 820 400 890 T800 860"/><path d="M0 1010 Q240 930 480 1000 T800 970"/>
+</g></svg>`)
+    }
     if (p === '/v1/now') {
       return json(res, 200, { ok: true, text: '【心潮·此刻 | 身体的天气，参考不是指令】\n情绪：平静，有点起伏\n身体：心跳 69，呼吸平稳', lines: 3, revision: 36 })
     }

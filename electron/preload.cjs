@@ -12,6 +12,7 @@ const boot = {
 contextBridge.exposeInMainWorld('emyth', {
   boot,
   request: (payload) => ipcRenderer.invoke('emyth:request', payload),
+  image: (payload) => ipcRenderer.invoke('emyth:image', payload),
   sseStart: (payload) => ipcRenderer.invoke('emyth:sse:start', payload),
   sseStop: (payload) => ipcRenderer.invoke('emyth:sse:stop', payload),
   onSse: (handler) => {

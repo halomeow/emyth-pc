@@ -16,6 +16,7 @@ declare global {
         get: (p: { id: string }) => Promise<{ ok: boolean; conversation?: Conversation; error?: string }>
         clear: () => Promise<{ ok: boolean }>
       }
+      image: (p: { url: string; headers?: Record<string, string> }) => Promise<{ ok: boolean; dataUrl?: string; error?: string }>
       sseStart: (p: { id: string; url: string; headers?: Record<string, string> }) => Promise<{ ok: boolean }>
       sseStop: (p: { id: string }) => Promise<{ ok: boolean }>
       onSse: (h: (m: { id: string; kind: string; event?: string; data?: string; status?: number }) => void) => () => void
@@ -79,6 +80,35 @@ export async function probe(conn: Conn): Promise<{ ok: boolean; note: string }> 
   if (r.status === 401) return { ok: false, note: '令牌被拒：检查访问密码 / JWT 开关' }
   if (r.status === 0) return { ok: false, note: '连不上：确认同一局域网、手机 Web 服务器已开启' }
   return { ok: false, note: `服务返回 ${r.status}` }
+}
+
+/** 当前助手：名字、壁纸（相对 filesDir）、透明度。壁纸走 /api/files/path/<相对路径> */
+export type AssistantInfo = {
+  id: string
+  name: string
+  background: string | null
+  backgroundOpacity: number
+}
+
+export function getAssistant(conn: Conn) {
+  return getJson<AssistantInfo>(conn, '/api/settings/assistant')
+}
+
+/** 把助手壁纸拼成可直接加载的 URL（已是 http 开头就原样返回） */
+export function backgroundUrl(conn: Conn, info: AssistantInfo | null): string | null {
+  const bg = info?.background?.trim()
+  if (!bg) return null
+  if (/^https?:\/\//i.test(bg)) return bg
+  return `${conn.base}/api/files/path/${bg.split('/').map(encodeURIComponent).join('/')}`
+}
+
+/** 取壁纸：鉴权头在 <img> 上加不了，走主进程转 data URL */
+export async function loadBackground(conn: Conn, info: AssistantInfo | null): Promise<string | null> {
+  const url = backgroundUrl(conn, info)
+  if (!url) return null
+  if (!window.emyth) return url
+  const r = await window.emyth.image({ url, headers: authHeaders(conn.token) })
+  return r.ok && r.dataUrl ? r.dataUrl : null
 }
 
 export function listConversations(conn: Conn, offset = 0, limit = 30, query = '') {

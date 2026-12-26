@@ -999,3 +999,122 @@ button {
   font-size: 9.5px;
   letter-spacing: 0.08em;
 }
+
+/* 自定义壁纸：手机端助手的背景，压在纸面底下；不盖字，只做气氛 */
+.wp {
+  position: fixed;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  pointer-events: none;
+  z-index: 0;
+  filter: saturate(0.9);
+}
+
+/* 纸面半透压在壁纸上：图看得见，字不被吃掉 */
+.wp::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(245, 245, 243, 0.2),
+    rgba(245, 245, 243, 0.34) 46%,
+    rgba(245, 245, 243, 0.46)
+  );
+}
+
+.home,
+.shell {
+  position: relative;
+}
+
+.home > :not(.wp),
+.shell > :not(.wp) {
+  position: relative;
+  z-index: 1;
+}
+
+/* 连接页：连接码 + 扫一扫并排 */
+.pair-actions {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+}
+
+/* 扫一扫 */
+.scan-mask {
+  position: fixed;
+  inset: 0;
+  background: rgba(16, 18, 25, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 40;
+}
+
+.scan-card {
+  width: 520px;
+  background: var(--paper);
+  border: 1px solid var(--hair);
+  padding: 16px 18px 14px;
+}
+
+.scan-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--hair);
+}
+
+.scan-title {
+  font-family: var(--serif);
+  font-size: 15px;
+  letter-spacing: 0.24em;
+}
+
+.scan-stage {
+  position: relative;
+  margin-top: 12px;
+  height: 300px;
+  background: #101219;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.scan-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.scan-err {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 26px;
+  font-size: 12px;
+  line-height: 2;
+  color: #e8ecf4;
+  white-space: pre-wrap;
+}
+
+.scan-foot {
+  padding-top: 10px;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: var(--ink-3);
+}
+
+/* 有壁纸时，会话区与心潮栏各垫一层薄纸：图只当余韵，正文仍是纸面 */
+.shell.has-wp .main {
+  background: rgba(245, 245, 243, 0.58);
+}
+
+.shell.has-wp .river {
+  background: rgba(245, 245, 243, 0.8);
+}
