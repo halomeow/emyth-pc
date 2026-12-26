@@ -1,3 +1,5 @@
+import type { UploadedFile } from './types'
+
 // 私语唱片：歌在你自己的硬盘上，桌面端只记「哪首在哪」。
 // 音频本体走主进程的 silkmedia:// 协议（带 Range，进度条才拖得动）。
 export type LocalTrack = {
@@ -22,6 +24,20 @@ declare global {
         rename: (id: string, title: string) => Promise<AddResult>
         url: (filePath: string) => string
       }
+      /** 附件：主进程读取本地文件后 multipart 送去手机 */
+      attach?: (p: { base: string; token: string | null; paths?: string[] }) => Promise<{
+        ok: boolean
+        canceled?: boolean
+        files?: UploadedFile[]
+        previews?: Record<string, string>
+        error?: string
+      }>
+      /** 电脑这侧的 MCP 端点：手机把 AI 的曲库工具接到这里 */
+      mcpInfo: () => Promise<{ running: boolean; port: number; url: string; ip: string; token: string; error: string }>
+      /** AI 从手机下过来的「放 / 停 / 暂停」 */
+      onMusicCmd: (handler: (cmd: { kind: 'play' | 'pause' | 'stop'; id?: string; title?: string }) => void) => () => void
+      /** 导出：主进程弹保存框写文件 */
+      saveText?: (p: { defaultName: string; text: string }) => Promise<{ ok: boolean; canceled?: boolean; path?: string; error?: string }>
     }
   }
 }

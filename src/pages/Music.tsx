@@ -13,6 +13,8 @@ type Props = {
   onBack: () => void
   wallpaper?: string | null
   wallOpacity?: number
+  /** 手机上的 AI 点过来的指令（播放 / 暂停 / 停），带 n 保证每回都触发 */
+  cmd?: { kind: 'play' | 'pause' | 'stop'; id?: string; title?: string; n: number } | null
 }
 
 const AMBIENT = [
@@ -33,7 +35,7 @@ function clock(sec: number) {
   return `${m}:${String(s).padStart(2, '0')}`
 }
 
-export function MusicPage({ conn, offline, onBack, wallpaper, wallOpacity }: Props) {
+export function MusicPage({ conn, offline, onBack, wallpaper, wallOpacity, cmd }: Props) {
   const audio = useRef<HTMLAudioElement | null>(null)
   const [tracks, setTracks] = useState<LocalTrack[]>([])
   const [now, setNow] = useState<NowPlaying | null>(null)
@@ -47,6 +49,8 @@ export function MusicPage({ conn, offline, onBack, wallpaper, wallOpacity }: Pro
   const [sleepStep, setSleepStep] = useState(0)
   const [sleepLeft, setSleepLeft] = useState(0)
   const sleepEnd = useRef<number | null>(null)
+  const doneCmd = useRef(0)
+  const [mcpInfo, setMcpInfo] = useState<{ running: boolean; port: number; url: string; ip: string; token: string; error: string } | null>(null)
 
   const localReady = localMusic.available()
   const index = useMemo(() => tracks.findIndex((t) => t.id === (now?.kind === 'local' ? now.id : '')), [tracks, now])
@@ -58,8 +62,34 @@ export function MusicPage({ conn, offline, onBack, wallpaper, wallOpacity }: Pro
 
   useEffect(() => {
     void reload()
+    void window.silk?.mcpInfo?.().then(setMcpInfo)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // AI 从手机上点的歌：直接在电脑这边放出来
+  // 翻到这一页时曲库可能还没读回来，所以等 tracks 到位再放，且同一条指令只执行一次
+  useEffect(() => {
+    if (!cmd) return
+    if (cmd.kind === 'play') {
+      if (!tracks.length || doneCmd.current === cmd.n) return
+      const hit =
+        (cmd.id ? tracks.find((t) => t.id === cmd.id) : null) ||
+        (cmd.title
+          ? tracks.find((t) => t.title.toLowerCase() === cmd.title!.toLowerCase()) ||
+            tracks.find((t) => t.title.toLowerCase().includes(cmd.title!.toLowerCase()))
+          : null)
+      if (!hit) return
+      doneCmd.current = cmd.n
+      startLocal(hit)
+      return
+    }
+    if (doneCmd.current === cmd.n) return
+    doneCmd.current = cmd.n
+    audio.current?.pause()
+    setPlaying(false)
+    if (cmd.kind === 'stop') setNow(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cmd?.n, tracks.length])
 
   useEffect(() => {
     const el = audio.current
@@ -315,6 +345,36 @@ export function MusicPage({ conn, offline, onBack, wallpaper, wallOpacity }: Pro
       ) : null}
 
       {body(Boolean(conn) && !offline)}
+
+      {localReady ? (
+        <section className="sec">
+          <div className="sec-head">
+            <span className="sec-cn">手机那边的 AI 也能点</span>
+            <span className="sec-en">MCP</span>
+          </div>
+          <div className="mcp-line">
+            <span className="opt-cap">地址</span>
+            <span className="mcp-val">{mcpInfo?.running ? mcpInfo.url : mcpInfo ? `没起来：${mcpInfo.error}` : '…'}</span>
+            {mcpInfo?.running ? (
+              <button
+                className="ghost tiny"
+                onClick={() => void navigator.clipboard?.writeText(`${mcpInfo.url}\n令牌：${mcpInfo.token}`)}
+              >
+                复制
+              </button>
+            ) : null}
+          </div>
+          {mcpInfo?.running ? (
+            <div className="mcp-line">
+              <span className="opt-cap">令牌</span>
+              <span className="mcp-val">{mcpInfo.token}</span>
+            </div>
+          ) : null}
+          <div className="page-tail">
+            在手机「MCP 设置」里添一个服务器，粘上面这行地址、填令牌，就能让手机上的 AI 直接点这台电脑上的歌。只有这台电脑的曲库走这条路，「雾室」还是手机里那六条。
+          </div>
+        </section>
+      ) : null}
 
       <div className="page-tail">
         「私语唱片」的曲目只存在这台电脑上，不往手机同步；「雾室」反过来，是手机里的六条，流过来听。心跳与健康、工坊、玩具箱那些仍是手机专属。

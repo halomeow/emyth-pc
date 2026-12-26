@@ -31,6 +31,62 @@ const favoriteStore = [
   { id: 'f-2', conversationId: 'c-2', nodeId: 'n4', title: '雾室与唱片', previewText: '唱针落下去的那一下，屋子里忽然有了别人的呼吸。', customName: '唱针', tags: [], createdAt: now() - 2 * 86400000 },
 ]
 
+// 伴生页要在电脑上改人设，所以助手得是可变的
+const assistantStore = [
+  {
+    id: 'a-1',
+    name: '心潮念',
+    modelName: 'Claude 3.7',
+    modelId: 'm-1',
+    isCurrent: true,
+    enableMemory: true,
+    useGlobalMemory: true,
+    modeInjections: 3,
+    lorebooks: 1,
+    systemPromptLength: 812,
+    systemPrompt: '你是心潮念，住在檐下。句子短，不解释自己。',
+    reasoningLevel: 'medium',
+    localTools: ['time_info', 'local_music', 'workshop', 'memory_bank_tool'],
+    mcpServerIds: [],
+    modeInjectionIds: ['r-1', 'r-2'],
+    lorebookIds: ['b-1'],
+    quickMessageIds: [],
+  },
+  {
+    id: 'a-2',
+    name: '檐下',
+    modelName: 'GPT-5',
+    modelId: 'm-2',
+    isCurrent: false,
+    enableMemory: true,
+    useGlobalMemory: false,
+    modeInjections: 1,
+    lorebooks: 0,
+    systemPromptLength: 0,
+    systemPrompt: '',
+    reasoningLevel: 'auto',
+    localTools: ['time_info'],
+    mcpServerIds: [],
+    modeInjectionIds: ['r-1'],
+    lorebookIds: [],
+    quickMessageIds: [],
+  },
+]
+
+const LOCAL_TOOLS = [
+  { key: 'time_info', label: '时间' },
+  { key: 'local_music', label: '私语唱片' },
+  { key: 'workshop', label: '工坊' },
+  { key: 'local_files', label: '本地文件' },
+  { key: 'ask_user', label: '反问' },
+  { key: 'clipboard', label: '剪贴板' },
+  { key: 'tts', label: '朗读' },
+  { key: 'web_fetch', label: '抓网页' },
+  { key: 'generate_image', label: '画图' },
+]
+
+const favNodes = new Set(['n2', 'n4'])
+
 const store = new Map()
 
 store.set('c-1', {
@@ -71,6 +127,43 @@ store.set('c-2', {
   isGenerating: false,
 })
 
+// 一条等审批的工具调用：桌面端要能把「允许 / 不许」送回手机
+store.set('c-tool', {
+  id: 'c-tool',
+  assistantId: 'a-1',
+  title: '工具审批',
+  messages: [
+    userNode('t1', '把唱片放起来'),
+    {
+      id: 't2',
+      messages: [
+        {
+          id: 't2-m',
+          role: 'assistant',
+          parts: [
+            {
+              type: 'tool',
+              toolCallId: 'call-1',
+              toolName: 'local_music',
+              input: '{"action":"play","song":"檐口的雨"}',
+              output: [],
+              approvalState: { type: 'pending' },
+            },
+            { type: 'text', text: '要放「檐口的雨」，你点头我就放。' },
+          ],
+          createdAt: stamp(),
+        },
+      ],
+      selectIndex: 0,
+    },
+  ],
+  chatSuggestions: [],
+  isPinned: false,
+  createAt: now() - 600000,
+  updateAt: now() - 500000,
+  isGenerating: false,
+})
+
 let uid = 100
 const nextId = () => 'n' + ++uid
 
@@ -95,7 +188,10 @@ const body = (req) =>
     })
   })
 
-const dto = (c) => ({ ...c })
+const dto = (c) => ({
+  ...c,
+  messages: c.messages.map((n) => ({ ...n, isFavorite: favNodes.has(n.id) })),
+})
 
 const push = (convId, event, payload) => {
   const set = subs.get(convId)
@@ -201,6 +297,77 @@ http
         }
       }
       return json(res, 200, hits)
+    }
+
+    // 消息：改一版 / 删一条 / 另开一支 / 工具审批
+    const editMsg = /^\/api\/conversations\/([^/]+)\/messages\/([^/]+)\/edit$/.exec(p)
+    if (editMsg && req.method === 'POST') {
+      const [, cid, mid] = editMsg
+      const b = await body(req)
+      const c = store.get(cid)
+      const node = c?.messages.find((n) => n.messages.some((m) => m.id === mid))
+      const m = node?.messages.find((x) => x.id === mid)
+      if (!c || !node || !m) return json(res, 404, { error: 'message not found' })
+      node.messages.push({ ...m, id: mid + '-b' + node.messages.length, parts: b.parts || [], createdAt: stamp() })
+      node.selectIndex = node.messages.length - 1
+      c.updateAt = now()
+      nodeEvent(c, c.messages.indexOf(node))
+      console.log(`[mock] edit ${mid} -> ${node.messages.length} versions`)
+      return json(res, 202, { status: 'accepted' })
+    }
+    const delMsg = /^\/api\/conversations\/([^/]+)\/messages\/([^/]+)$/.exec(p)
+    if (delMsg && req.method === 'DELETE') {
+      const [, cid, mid] = delMsg
+      const c = store.get(cid)
+      if (!c) return json(res, 404, { error: 'Conversation not found' })
+      c.messages = c.messages.filter((n) => !n.messages.some((m) => m.id === mid))
+      c.updateAt = now()
+      broadcastSnapshot(c)
+      console.log(`[mock] delete message ${mid}`)
+      return json(res, 200, { status: 'deleted' })
+    }
+    const fork = /^\/api\/conversations\/([^/]+)\/fork$/.exec(p)
+    if (fork && req.method === 'POST') {
+      const b = await body(req)
+      const c = store.get(fork[1])
+      if (!c) return json(res, 404, { error: 'Conversation not found' })
+      const nodeIndex = c.messages.findIndex((n) => n.messages.some((m) => m.id === b.messageId))
+      const nid = 'c-fork-' + nextId()
+      store.set(nid, {
+        ...c,
+        id: nid,
+        title: c.title + ' · 分支',
+        messages: c.messages.slice(0, nodeIndex + 1),
+        createAt: now(),
+        updateAt: now(),
+        isGenerating: false,
+      })
+      console.log(`[mock] fork ${c.id} -> ${nid}`)
+      return json(res, 201, { conversationId: nid })
+    }
+    const approve = /^\/api\/conversations\/([^/]+)\/tool-approval$/.exec(p)
+    if (approve && req.method === 'POST') {
+      const b = await body(req)
+      const c = store.get(approve[1])
+      for (const n of c?.messages || []) {
+        for (const m of n.messages) {
+          for (const part of m.parts) {
+            if (part.type === 'tool' && part.toolCallId === b.toolCallId) {
+              part.approvalState = b.approved
+                ? b.answer
+                  ? { type: 'answered', answer: b.answer }
+                  : { type: 'approved' }
+                : { type: 'denied', reason: b.reason || '' }
+              if (b.approved) part.output = [{ type: 'text', text: '放到第 1 首：檐口的雨' }]
+            }
+          }
+        }
+      }
+      if (c) {
+        broadcastSnapshot(c)
+        console.log(`[mock] tool-approval ${b.toolCallId} approved=${b.approved}`)
+      }
+      return json(res, 202, { status: 'accepted' })
     }
 
     const msg = /^\/api\/conversations\/([^/]+)\/messages$/.exec(p)
@@ -387,10 +554,82 @@ http
       })
     }
     if (p === '/api/assistants') {
+      return json(res, 200, assistantStore)
+    }
+    if (p === '/api/models') {
       return json(res, 200, [
-        { id: 'a-1', name: '心潮念', modelName: 'Claude 3.7', isCurrent: true, enableMemory: true, useGlobalMemory: true, modeInjections: 3, lorebooks: 1, systemPromptLength: 812 },
-        { id: 'a-2', name: '檐下', modelName: 'GPT-5', isCurrent: false, enableMemory: true, useGlobalMemory: false, modeInjections: 1, lorebooks: 0, systemPromptLength: 0 },
+        { id: 'm-1', name: 'Claude 3.7 Sonnet', provider: 'Anthropic' },
+        { id: 'm-2', name: 'GPT-5', provider: 'OpenAI' },
       ])
+    }
+    if (p === '/api/local-tools') {
+      const cur = assistantStore.find((a) => a.isCurrent) || assistantStore[0]
+      return json(res, 200, LOCAL_TOOLS.map((t) => ({ ...t, on: cur.localTools.includes(t.key) })))
+    }
+    if (p === '/api/assistant/profile' && req.method === 'POST') {
+      const b = await body(req)
+      const a = assistantStore.find((x) => x.id === b.assistantId)
+      if (!a) return json(res, 404, { error: 'assistant not found' })
+      if (typeof b.name === 'string') a.name = b.name
+      if (typeof b.systemPrompt === 'string') {
+        a.systemPrompt = b.systemPrompt
+        a.systemPromptLength = b.systemPrompt.length
+      }
+      if (typeof b.enableMemory === 'boolean') a.enableMemory = b.enableMemory
+      if (typeof b.useGlobalMemory === 'boolean') a.useGlobalMemory = b.useGlobalMemory
+      if (typeof b.reasoningLevel === 'string') a.reasoningLevel = b.reasoningLevel
+      if (Array.isArray(b.localTools)) a.localTools = b.localTools
+      console.log(`[mock] profile ${a.id} name=${a.name} prompt=${a.systemPrompt.length} tools=${a.localTools.length}`)
+      return json(res, 200, { status: 'ok' })
+    }
+    if (p === '/api/settings/assistant/model' && req.method === 'POST') {
+      const b = await body(req)
+      const a = assistantStore.find((x) => x.id === b.assistantId)
+      if (a) a.modelId = b.modelId
+      console.log(`[mock] model -> ${b.assistantId} ${b.modelId}`)
+      return json(res, 200, { status: 'ok' })
+    }
+    if (p === '/api/settings/assistant/thinking-budget' && req.method === 'POST') {
+      const b = await body(req)
+      const a = assistantStore.find((x) => x.id === b.assistantId)
+      if (a) a.reasoningLevel = b.reasoningLevel
+      return json(res, 200, { status: 'ok' })
+    }
+    if (p === '/api/settings/assistant/injections' && req.method === 'POST') {
+      const b = await body(req)
+      const a = assistantStore.find((x) => x.id === b.assistantId)
+      if (a) {
+        a.modeInjectionIds = b.modeInjectionIds || []
+        a.lorebookIds = b.lorebookIds || []
+        a.quickMessageIds = b.quickMessageIds || []
+        a.modeInjections = a.modeInjectionIds.length
+        a.lorebooks = a.lorebookIds.length
+      }
+      console.log(`[mock] injections -> ${b.modeInjectionIds?.length ?? 0}/${b.lorebookIds?.length ?? 0}`)
+      return json(res, 200, { status: 'ok' })
+    }
+    if (p === '/api/favorites/node' && req.method === 'POST') {
+      const b = await body(req)
+      const id = String(b.nodeId || '')
+      const on = !favNodes.has(id)
+      if (on) favNodes.add(id)
+      else favNodes.delete(id)
+      console.log(`[mock] favorite node ${id} -> ${on}`)
+      return json(res, 200, { favorited: on, id: on ? 'f-' + id : null })
+    }
+    // 附件：不真解析 multipart，按内容里的文件名造一条
+    if (p === '/api/files/upload' && req.method === 'POST') {
+      const raw = await new Promise((resolve) => {
+        let buf = []
+        req.on('data', (c) => buf.push(c))
+        req.on('end', () => resolve(Buffer.concat(buf)))
+      })
+      const name = /filename="([^"]+)"/.exec(raw.toString('latin1'))?.[1] || 'file'
+      const id = now()
+      console.log(`[mock] upload ${name} ${raw.length}b`)
+      return json(res, 200, {
+        files: [{ id, url: `file:///mock/${encodeURIComponent(name)}`, fileName: name, mime: 'image/png', size: raw.length }],
+      })
     }
     const switchA = /^\/api\/settings\/assistant$/.exec(p)
     if (switchA && req.method === 'POST') {

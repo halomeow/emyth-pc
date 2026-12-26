@@ -12,6 +12,9 @@ import type {
   Part,
   Rites,
   Stats,
+  ChatModel,
+  LocalTool,
+  UploadedFile,
 } from './types'
 
 type Req = { url: string; method?: string; headers?: Record<string, string>; body?: string | null }
@@ -135,8 +138,7 @@ export function getConversation(conn: Conn, id: string) {
   return getJson<Conversation>(conn, `/api/conversations/${id}`)
 }
 
-export async function sendText(conn: Conn, id: string, text: string): Promise<boolean> {
-  const parts: Part[] = [{ type: 'text', text }]
+export async function sendParts(conn: Conn, id: string, parts: Part[]): Promise<boolean> {
   const r = await raw({
     url: `${conn.base}/api/conversations/${id}/messages`,
     method: 'POST',
@@ -145,6 +147,9 @@ export async function sendText(conn: Conn, id: string, text: string): Promise<bo
   })
   return r.status === 202 || r.status === 200
 }
+
+export const sendText = (conn: Conn, id: string, text: string) =>
+  sendParts(conn, id, [{ type: 'text', text }])
 
 export async function deleteConversation(conn: Conn, id: string): Promise<boolean> {
   const r = await raw({
@@ -328,6 +333,101 @@ export const getAssistants = (conn: Conn) => getJson<AssistantSummary[]>(conn, '
 export const getRites = (conn: Conn) => getJson<Rites>(conn, '/api/rites')
 export const switchAssistant = (conn: Conn, assistantId: string) =>
   postAction(conn, '/api/settings/assistant', { assistantId })
+
+export const getModels = (conn: Conn) => getJson<ChatModel[]>(conn, '/api/models')
+export const getLocalTools = (conn: Conn) => getJson<LocalTool[]>(conn, '/api/local-tools')
+
+export type AssistantProfile = {
+  assistantId: string
+  name?: string
+  systemPrompt?: string
+  enableMemory?: boolean
+  useGlobalMemory?: boolean
+  reasoningLevel?: string
+  localTools?: string[]
+}
+
+export const saveAssistantProfile = (conn: Conn, p: AssistantProfile) =>
+  postAction(conn, '/api/assistant/profile', p)
+
+export const setAssistantModel = (conn: Conn, assistantId: string, modelId: string) =>
+  postAction(conn, '/api/settings/assistant/model', { assistantId, modelId })
+
+export const setAssistantReasoning = (conn: Conn, assistantId: string, reasoningLevel: string) =>
+  postAction(conn, '/api/settings/assistant/thinking-budget', { assistantId, reasoningLevel })
+
+export type InjectionSets = {
+  assistantId: string
+  modeInjectionIds: string[]
+  lorebookIds: string[]
+  quickMessageIds: string[]
+}
+
+export const setAssistantInjections = (conn: Conn, p: InjectionSets) =>
+  postAction(conn, '/api/settings/assistant/injections', p)
+
+/** 收藏 / 取消收藏一条消息，返回收藏后的状态 */
+export async function toggleNodeFavorite(conn: Conn, conversationId: string, nodeId: string) {
+  const r = await raw({
+    url: `${conn.base}/api/favorites/node`,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders(conn.token) },
+    body: JSON.stringify({ conversationId, nodeId }),
+  })
+  if (r.status !== 200) return null
+  try {
+    return JSON.parse(r.text) as { favorited: boolean; id?: string | null }
+  } catch {
+    return null
+  }
+}
+
+export const toolApproval = (
+  conn: Conn,
+  id: string,
+  p: { toolCallId: string; approved: boolean; reason?: string; answer?: string },
+) => postAction(conn, `/api/conversations/${id}/tool-approval`, p)
+
+export const editMessage = (conn: Conn, id: string, messageId: string, parts: Part[]) =>
+  postAction(conn, `/api/conversations/${id}/messages/${messageId}/edit`, { parts })
+
+export async function forkConversation(conn: Conn, id: string, messageId: string): Promise<string | null> {
+  const r = await raw({
+    url: `${conn.base}/api/conversations/${id}/fork`,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders(conn.token) },
+    body: JSON.stringify({ messageId }),
+  })
+  if (r.status !== 201 && r.status !== 200) return null
+  try {
+    return (JSON.parse(r.text) as { conversationId?: string }).conversationId ?? null
+  } catch {
+    return null
+  }
+}
+
+export async function deleteMessage(conn: Conn, id: string, messageId: string): Promise<boolean> {
+  const r = await raw({
+    url: `${conn.base}/api/conversations/${id}/messages/${messageId}`,
+    method: 'DELETE',
+    headers: authHeaders(conn.token),
+  })
+  return r.status === 200
+}
+
+/** 附件：主进程弹文件框、读盘、multipart 发给手机，回来的是手机那份文件的 id/url */
+export const attach = async (conn: Conn) => {
+  const bridge = window.silk?.attach
+  if (!bridge) return { ok: false, error: '附件只在桌面端可用' } as const
+  return bridge({ base: conn.base, token: conn.token })
+}
+
+/** 导出会话：主进程弹保存框，把 markdown 落到你选的路径 */
+export const saveText = async (defaultName: string, text: string) => {
+  const bridge = window.silk?.saveText
+  if (!bridge) return { ok: false, error: '导出只在桌面端可用' } as const
+  return bridge({ defaultName, text })
+}
 
 /** 手机 assets 里的音频：<audio> 加不了鉴权头，用 query 令牌（服务端认 access_token 参数） */
 export function assetUrl(conn: Conn, path: string): string {

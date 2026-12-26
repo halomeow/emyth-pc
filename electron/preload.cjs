@@ -20,7 +20,17 @@ const music = {
   url: (filePath) => `silkmedia://local/${Buffer.from(filePath, 'utf8').toString('base64url')}`,
 }
 
-contextBridge.exposeInMainWorld('silk', { music })
+contextBridge.exposeInMainWorld('silk', {
+  music,
+  mcpInfo: () => ipcRenderer.invoke('silk:mcp:info'),
+  onMusicCmd: (handler) => {
+    const listener = (_e, cmd) => handler(cmd)
+    ipcRenderer.on('silk:music:cmd', listener)
+    return () => ipcRenderer.removeListener('silk:music:cmd', listener)
+  },
+  attach: (payload) => ipcRenderer.invoke('silk:attach', payload),
+  saveText: (payload) => ipcRenderer.invoke('silk:saveText', payload),
+})
 
 contextBridge.exposeInMainWorld('emyth', {
   boot,

@@ -5,6 +5,7 @@ const path = require('path')
 const fs = require('fs')
 const { Readable } = require('node:stream')
 const importer = require('./importer.cjs')
+const mcp = require('./mcp.cjs')
 
 // 私语唱片：歌都在你自己的硬盘上，这里只记「哪首在哪」和标题。
 // 音频本体用 silkmedia:// 协议流回渲染进程（支持 Range，进度条才拖得动）。
@@ -82,6 +83,7 @@ app.whenReady().then(async () => {
   }
   registerMediaProtocol()
   createWindow()
+  void startMcp()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
@@ -263,6 +265,70 @@ function registerMediaProtocol() {
   })
 }
 
+// ——— 电脑这侧的 MCP：把本地曲库挂成手机 AI 能调的工具 ———
+const mcpState = { running: false, port: 0, token: '', url: '', error: '' }
+
+function mcpFile() {
+  return path.join(app.getPath('userData'), 'silvermint-mcp.json')
+}
+
+function loadMcpToken() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(mcpFile(), 'utf8'))
+    if (raw.token) return raw.token
+  } catch {
+    /* 第一次，造一个 */
+  }
+  const token = require('node:crypto').randomBytes(16).toString('hex')
+  try {
+    fs.writeFileSync(mcpFile(), JSON.stringify({ token }, null, 2))
+  } catch {
+    /* 写不了就只活这一次 */
+  }
+  return token
+}
+
+async function startMcp() {
+  mcpState.token = loadMcpToken()
+  const base = Number(process.env.SILVERMINT_MCP_PORT || 18080)
+  for (let i = 0; i < 8; i++) {
+    const port = base + i
+    const r = await mcp.start({
+      port,
+      token: mcpState.token,
+      getTracks: () => {
+        const store = loadMusic()
+        return store.tracks.map((t) => ({ ...t, missing: !fs.existsSync(t.path) }))
+      },
+      onCommand: (cmd) => {
+        if (win && !win.isDestroyed()) win.webContents.send('silk:music:cmd', cmd)
+      },
+    })
+    if (r.ok) {
+      mcpState.running = true
+      mcpState.port = port
+      mcpState.error = ''
+      const host = mcp.lanAddress()
+      mcpState.url = `http://${host}:${port}/mcp`
+      mcpState.ip = host
+      console.log(`[mcp] 手机那边填这个：${mcpState.url}`)
+      return
+    }
+    mcpState.error = r.error || ''
+  }
+  mcpState.running = false
+  console.log(`[mcp] 起不来：${mcpState.error}`)
+}
+
+ipcMain.handle('silk:mcp:info', async () => ({
+  running: mcpState.running,
+  port: mcpState.port,
+  url: mcpState.url,
+  ip: mcpState.ip || mcp.lanAddress(),
+  token: mcpState.token,
+  error: mcpState.error,
+}))
+
 /** 给渲染进程用的 silkmedia URL（preload 里也拼一份，主进程这份留给日志/调试） */
 function mediaUrl(file) {
   return `silkmedia://local/${Buffer.from(file, 'utf8').toString('base64url')}`
@@ -282,6 +348,85 @@ ipcMain.handle('emyth:request', async (_e, { url, method = 'GET', headers = {}, 
     return { ok: true, status: res.status, text }
   } catch (err) {
     return { ok: false, status: 0, text: '', error: String(err && err.message ? err.message : err) }
+  }
+})
+
+// 附件：弹文件框、读盘、multipart 发给手机。手机那份才是真源，
+// 回来只带 id / url / 名字，电脑不另存一份。
+const MIME_BY_EXT = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.pdf': 'application/pdf',
+  '.txt': 'text/plain',
+  '.md': 'text/markdown',
+  '.json': 'application/json',
+  '.csv': 'text/csv',
+  '.zip': 'application/zip',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.wav': 'audio/wav',
+  '.mp4': 'video/mp4',
+}
+
+ipcMain.handle('silk:attach', async (_e, { base, token, paths = null }) => {
+  try {
+    let picked = paths
+    if (!picked) {
+      const r = await dialog.showOpenDialog(win, {
+        title: '选要发过去的文件',
+        properties: ['openFile', 'multiSelections'],
+      })
+      if (r.canceled || !r.filePaths.length) return { ok: false, canceled: true }
+      picked = r.filePaths
+    }
+
+    const form = new FormData()
+    const previews = {}
+    for (const filePath of picked) {
+      const buf = await fs.promises.readFile(filePath)
+      const name = path.basename(filePath)
+      const mime = MIME_BY_EXT[path.extname(filePath).toLowerCase()] || 'application/octet-stream'
+      form.append('file', new Blob([buf], { type: mime }), name)
+      if (mime.startsWith('image/') && buf.length < 6 * 1024 * 1024) {
+        previews[name] = `data:${mime};base64,${buf.toString('base64')}`
+      }
+    }
+
+    const res = await fetch(`${base}/api/files/upload`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: form,
+    })
+    const text = await res.text()
+    if (res.status !== 200) return { ok: false, error: `HTTP ${res.status} ${text.slice(0, 120)}` }
+    const json = JSON.parse(text)
+    return { ok: true, files: json.files || [], previews }
+  } catch (err) {
+    return { ok: false, error: String(err && err.message ? err.message : err) }
+  }
+})
+
+// 导出：把渲染进程拼好的 markdown 落到你选的路径
+ipcMain.handle('silk:saveText', async (_e, { defaultName, text }) => {
+  try {
+    const r = await dialog.showSaveDialog(win, {
+      title: '导出到',
+      defaultPath: defaultName,
+      filters: [
+        { name: 'Markdown', extensions: ['md'] },
+        { name: '纯文本', extensions: ['txt'] },
+      ],
+    })
+    if (r.canceled || !r.filePath) return { ok: false, canceled: true }
+    await fs.promises.writeFile(r.filePath, text, 'utf8')
+    return { ok: true, path: r.filePath }
+  } catch (err) {
+    return { ok: false, error: String(err && err.message ? err.message : err) }
   }
 })
 

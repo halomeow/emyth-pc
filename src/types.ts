@@ -1,8 +1,26 @@
 // 与手机端 web/dto/WebDto.kt 的契约一一对应（只声明用得到的字段）
+export type ApprovalState =
+  | { type: 'auto' }
+  | { type: 'pending' }
+  | { type: 'approved' }
+  | { type: 'denied'; reason?: string }
+  | { type: 'answered'; answer?: string }
+
 export type Part = {
   type: string
   text?: string
+  /** reasoning 的正文 */
+  reasoning?: string
   url?: string
+  fileName?: string
+  mime?: string
+  duration?: number
+  /** tool：手机端 UIMessagePart.Tool */
+  toolCallId?: string
+  toolName?: string
+  input?: string
+  output?: Part[]
+  approvalState?: ApprovalState
   metadata?: unknown
   [k: string]: unknown
 }
@@ -21,6 +39,7 @@ export type Node = {
   id: string
   messages: Msg[]
   selectIndex: number
+  isFavorite?: boolean
 }
 
 export type Conversation = {
@@ -100,13 +119,27 @@ export type AssistantSummary = {
   id: string
   name: string
   modelName?: string | null
+  modelId?: string | null
   isCurrent: boolean
   enableMemory: boolean
   useGlobalMemory: boolean
   modeInjections: number
   lorebooks: number
   systemPromptLength: number
+  systemPrompt?: string
+  reasoningLevel?: string
+  localTools?: string[]
+  mcpServerIds?: string[]
+  modeInjectionIds?: string[]
+  lorebookIds?: string[]
+  quickMessageIds?: string[]
 }
+
+export type ChatModel = { id: string; name: string; provider?: string | null }
+
+export type LocalTool = { key: string; label: string; on: boolean }
+
+export type UploadedFile = { id: number; url: string; fileName: string; mime: string; size: number }
 
 export type Rite = {
   id: string

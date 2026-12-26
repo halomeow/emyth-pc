@@ -13,8 +13,15 @@ import {
   renameConversation,
   searchMessages,
   selectNode,
-  sendText,
+  sendParts,
   stopGeneration,
+  attach as pickAttach,
+  deleteMessage,
+  editMessage,
+  forkConversation,
+  saveText,
+  toggleNodeFavorite,
+  toolApproval,
   pinConversation,
   watchConversation,
   watchInvalidate,
@@ -22,7 +29,16 @@ import {
   xinchaoNow,
   offline,
 } from './api'
-import type { Conn, Conversation, ConversationListItem, Drive, ImportStats, Now } from './types'
+import type {
+  Conn,
+  Conversation,
+  ConversationListItem,
+  Drive,
+  ImportStats,
+  Now,
+  Part,
+  UploadedFile,
+} from './types'
 import type { AssistantInfo, MessageHit } from './api'
 import { Markdown } from './md'
 import { parsePair } from './pairing'
@@ -81,6 +97,54 @@ function initialSaved(): Saved {
   return base
 }
 
+function plainText(parts: Part[]): string {
+  return parts
+    .filter((p) => p.type === 'text' && p.text)
+    .map((p) => String(p.text))
+    .join('\n')
+    .trim()
+}
+
+const TOOL_CN: Record<string, string> = {
+  local_music: '私语唱片',
+  ambient_room: '雾室',
+  memory_bank_tool: '记忆库',
+  memory_tool: '记忆',
+  ask_user: '反问',
+  web_fetch: '抓网页',
+  generate_image: '画图',
+  edit_image: '改图',
+  local_files: '本地文件',
+  eval_javascript: 'JavaScript',
+  get_time_info: '时间',
+  clipboard_tool: '剪贴板',
+  text_to_speech: '朗读',
+}
+
+function toolTitle(name?: string) {
+  const key = String(name ?? '')
+  return TOOL_CN[key] || key || '工具'
+}
+
+function toolArgs(input?: string) {
+  const raw = String(input ?? '').trim()
+  if (!raw) return ''
+  return raw.length > 220 ? raw.slice(0, 220) + '…' : raw
+}
+
+function toolOut(part: Part): string {
+  const outs = (part.output ?? [])
+    .map((o) => (o.type === 'text' ? String(o.text ?? '') : `[${o.type}]`))
+    .join('\n')
+    .trim()
+  return outs.length > 600 ? outs.slice(0, 600) + '…' : outs
+}
+
+function approvalOf(part: Part): string {
+  const a = part.approvalState as { type?: string } | undefined
+  return a?.type ?? 'auto'
+}
+
 export default function App() {
   const [saved, setSaved] = useState<Saved>(initialSaved)
   const [conn, setConn] = useState<Conn | null>(null)
@@ -103,8 +167,19 @@ export default function App() {
   const [view, setView] = useState<
     'home' | 'chat' | 'memory' | 'ledger' | 'companion' | 'favorite' | 'music' | 'rite' | 'tide'
   >('home')
+  // 手机上的 AI 点了电脑的歌：指令落在这里，顺手把界面翻到唱片页
+  const [musicCmd, setMusicCmd] = useState<{ kind: 'play' | 'pause' | 'stop'; id?: string; title?: string; n: number } | null>(null)
   const searchRef = useRef<HTMLInputElement | null>(null)
   const modeRef = useRef<'live' | 'offline'>('live')
+
+  // 手机上的 AI 点了电脑的歌：翻到唱片页，再把指令交给它
+  useEffect(() => {
+    const off = window.silk?.onMusicCmd?.((cmd) => {
+      setMusicCmd({ ...cmd, n: Date.now() })
+      setView('music')
+    })
+    return () => off?.()
+  }, [])
   const [assistant, setAssistant] = useState<AssistantInfo | null>(null)
   const [wallpaper, setWallpaper] = useState<string | null>(null)
   const [imported, setImported] = useState<{ importedAt: number; stats: ImportStats; source: string } | null>(null)
@@ -115,6 +190,13 @@ export default function App() {
   const [hits, setHits] = useState<MessageHit[]>([])
   const [editingTitle, setEditingTitle] = useState(false)
   const [titleDraft, setTitleDraft] = useState('')
+  // 附件、预览、消息动作（改 / 收 / 删 / 朗读 / 另开一支）、工具审批
+  const [attached, setAttached] = useState<UploadedFile[]>([])
+  const [previews, setPreviews] = useState<Record<string, string>>({})
+  const [editTarget, setEditTarget] = useState<{ id: string; text: string } | null>(null)
+  const [answering, setAnswering] = useState<{ toolCallId: string; text: string } | null>(null)
+  const [savingMsg, setSavingMsg] = useState(false)
+  const [speakingId, setSpeakingId] = useState<string | null>(null)
 
   const persist = useCallback((next: Saved) => {
     setSaved(next)
@@ -381,12 +463,20 @@ export default function App() {
   }, [conn])
 
   const doSend = useCallback(async () => {
-    if (!conn || !activeId || !draft.trim() || sending) return
     const text = draft.trim()
+    if (!conn || !activeId || (!text && !attached.length) || sending) return
+    const parts: Part[] = []
+    for (const f of attached) {
+      if (f.mime.startsWith('image/')) parts.push({ type: 'image', url: f.url })
+      else if (f.mime.startsWith('audio/')) parts.push({ type: 'audio', url: f.url })
+      else parts.push({ type: 'document', url: f.url, fileName: f.fileName, mime: f.mime })
+    }
+    if (text) parts.push({ type: 'text', text })
     setDraft('')
+    setAttached([])
     setSending(true)
     const wasFresh = fresh === activeId
-    const ok = await sendText(conn, activeId, text)
+    const ok = await sendParts(conn, activeId, parts)
     if (!ok) {
       setSending(false)
       setNote('发送被拒：检查连接或令牌')
@@ -398,7 +488,151 @@ export default function App() {
       setStreamNonce((n) => n + 1)
       window.setTimeout(() => void refreshList(), 1200)
     }
-  }, [conn, activeId, draft, sending, fresh, refreshList])
+  }, [conn, activeId, draft, attached, sending, fresh, refreshList])
+
+  // ——— 附件：主进程弹框、上传，回来后只留手机那份的 id/url ———
+  const pickFiles = useCallback(async () => {
+    if (!conn) return
+    const r = await pickAttach(conn)
+    if (!r.ok) {
+      if (!('canceled' in r) || !r.canceled) setNote(r.error || '附件没传上去')
+      return
+    }
+    setAttached((list) => [...list, ...(r.files || [])])
+    if (r.previews) {
+      setPreviews((map) => {
+        const next = { ...map }
+        for (const [name, dataUrl] of Object.entries(r.previews!)) {
+          const f = r.files?.find((x) => x.fileName === name)
+          if (f) next[f.url] = dataUrl
+        }
+        return next
+      })
+    }
+  }, [conn])
+
+  // ——— 一条消息上的动作 ———
+  const copyMsg = useCallback(async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setNote('已复制')
+      window.setTimeout(() => setNote(''), 1400)
+    } catch {
+      setNote('复制失败')
+    }
+  }, [])
+
+  const speakMsg = useCallback((id: string, text: string) => {
+    const tts = window.speechSynthesis
+    if (!tts) return setNote('这台电脑没有朗读引擎')
+    if (speakingId === id) {
+      tts.cancel()
+      setSpeakingId(null)
+      return
+    }
+    tts.cancel()
+    const u = new SpeechSynthesisUtterance(text)
+    u.lang = 'zh-CN'
+    u.rate = 0.95
+    u.onend = () => setSpeakingId(null)
+    u.onerror = () => setSpeakingId(null)
+    setSpeakingId(id)
+    tts.speak(u)
+  }, [speakingId])
+
+  const toggleFav = useCallback(
+    async (nodeId: string) => {
+      if (!conn || !activeId) return
+      const r = await toggleNodeFavorite(conn, activeId, nodeId)
+      if (!r) return setNote('收藏被拒')
+      setConv((prev) =>
+        prev
+          ? {
+              ...prev,
+              messages: prev.messages.map((n) => (n.id === nodeId ? { ...n, isFavorite: r.favorited } : n)),
+            }
+          : prev,
+      )
+    },
+    [conn, activeId],
+  )
+
+  const commitEdit = useCallback(async () => {
+    if (!conn || !activeId || !editTarget) return
+    const text = editTarget.text.trim()
+    if (!text) return setEditTarget(null)
+    setSavingMsg(true)
+    const ok = await editMessage(conn, activeId, editTarget.id, [{ type: 'text', text }])
+    setSavingMsg(false)
+    setEditTarget(null)
+    if (!ok) return setNote('改这条被拒')
+    setSending(true)
+  }, [conn, activeId, editTarget])
+
+  const forkAt = useCallback(
+    async (messageId: string) => {
+      if (!conn || !activeId) return
+      const id = await forkConversation(conn, activeId, messageId)
+      if (!id) return setNote('另开一支被拒')
+      setActiveId(id)
+      setFresh(null)
+      setStreamNonce((n) => n + 1)
+      void refreshList()
+      setNote('已经另开一支，接着在这支上说')
+    },
+    [conn, activeId, refreshList],
+  )
+
+  const removeMsg = useCallback(
+    async (messageId: string) => {
+      if (!conn || !activeId) return
+      if (!window.confirm('删掉这一句？手机端会一起删。')) return
+      const ok = await deleteMessage(conn, activeId, messageId)
+      if (!ok) return setNote('删这句被拒')
+      setStreamNonce((n) => n + 1)
+    },
+    [conn, activeId],
+  )
+
+  const decideTool = useCallback(
+    async (toolCallId: string, approved: boolean, answer?: string) => {
+      if (!conn || !activeId) return
+      const ok = await toolApproval(conn, activeId, {
+        toolCallId,
+        approved,
+        answer,
+        reason: approved ? undefined : '电脑这边没点允许',
+      })
+      if (!ok) setNote('审批没送到手机上')
+      setAnswering(null)
+    },
+    [conn, activeId],
+  )
+
+  const exportConv = useCallback(async () => {
+    if (!conv) return
+    const lines: string[] = [`# ${conv.title || '未命名'}`, '']
+    for (const node of conv.messages) {
+      const msg = node.messages[node.selectIndex] ?? node.messages[node.messages.length - 1]
+      if (!msg) continue
+      const text = msg.parts
+        .filter((x) => x.type === 'text' && x.text)
+        .map((x) => String(x.text))
+        .join('\n')
+        .trim()
+      if (!text) continue
+      lines.push(msg.role === 'user' ? '**你**' : '**她**', '', text, '')
+      if (node.isFavorite) lines.push('_（这一条收着）_', '')
+    }
+    const name = `${(conv.title || '会话').replace(/[\\/:*?"<>|]/g, '_')}.md`
+    const r = await saveText(name, lines.join('\n'))
+    if (r.ok) {
+      setNote('导出到 ' + r.path)
+      window.setTimeout(() => setNote(''), 2600)
+    } else if (!('canceled' in r) || !r.canceled) {
+      setNote(r.error || '导出失败')
+    }
+  }, [conv])
 
   const pendingNode = useRef<string | null>(null)
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -653,7 +887,7 @@ export default function App() {
           }}
         />
       )
-    if (view === 'music') return <MusicPage {...common} />
+    if (view === 'music') return <MusicPage {...common} cmd={musicCmd} />
     if (view === 'rite') return <RitePage {...common} />
     if (view === 'tide')
       return (
@@ -877,6 +1111,9 @@ export default function App() {
                     <button className="ghost" onClick={() => void togglePin()}>
                       {conv.isPinned ? '取消置顶' : '置顶'}
                     </button>
+                    <button className="ghost" onClick={() => void exportConv()}>
+                      导出
+                    </button>
                   </div>
                 ) : null}
               </div>
@@ -913,20 +1150,157 @@ export default function App() {
                     ) : null}
                   </div>
                   <div className="body">
-                    {msg.parts.map((p, i) => {
-                      if (p.type === 'text') return <Markdown key={i} text={String(p.text ?? '')} />
-                      if (p.type === 'image' && p.url)
-                        return <img key={i} className="part-img" src={String(p.url)} alt="" />
-                      if (p.type === 'reasoning')
-                        return (
-                          <details key={i} className="reason">
-                            <summary>她的思考</summary>
-                            <Markdown text={String((p as { text?: string }).text ?? '')} />
-                          </details>
-                        )
-                      return null
-                    })}
-                    {mode === 'live' && msg.role === 'assistant' && rowIndex === rows.length - 1 && !conv?.isGenerating ? (
+                    {editTarget?.id === msg.id ? (
+                      <div className="msg-edit">
+                        <textarea
+                          autoFocus
+                          value={editTarget.text}
+                          onChange={(e) => setEditTarget({ id: msg.id, text: e.target.value })}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && !e.shiftKey) {
+                              e.preventDefault()
+                              void commitEdit()
+                            }
+                            if (e.key === 'Escape') setEditTarget(null)
+                          }}
+                        />
+                        <div className="msg-edit-keys">
+                          <button className="ghost" disabled={savingMsg} onClick={() => void commitEdit()}>
+                            {savingMsg ? '存…' : '存成新的一版'}
+                          </button>
+                          <button className="ghost" onClick={() => setEditTarget(null)}>
+                            算了
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      msg.parts.map((p, i) => {
+                        if (p.type === 'text') return <Markdown key={i} text={String(p.text ?? '')} />
+                        if (p.type === 'image' && p.url) {
+                          const src = previews[String(p.url)] || (/^https?:|^data:/.test(String(p.url)) ? String(p.url) : '')
+                          return src ? (
+                            <img key={i} className="part-img" src={src} alt={String(p.url)} />
+                          ) : (
+                            <div key={i} className="part-gone">
+                              图片在手机上，桌面端只留了个名
+                            </div>
+                          )
+                        }
+                        if (p.type === 'audio' || p.type === 'voice_message') {
+                          const src = previews[String(p.url)] || (/^https?:|^data:/i.test(String(p.url)) ? String(p.url) : '')
+                          return src ? (
+                            <audio key={i} className="part-audio" controls src={src} />
+                          ) : (
+                            <div key={i} className="part-gone">
+                              声音在手机上
+                            </div>
+                          )
+                        }
+                        if (p.type === 'document')
+                          return (
+                            <div key={i} className="part-doc">
+                              <span className="part-doc-name">{String(p.fileName ?? '文件')}</span>
+                              <span className="part-doc-mime">{String(p.mime ?? '')}</span>
+                            </div>
+                          )
+                        if (p.type === 'reasoning')
+                          return (
+                            <details key={i} className="reason">
+                              <summary>她的思考</summary>
+                              <Markdown text={String(p.reasoning ?? p.text ?? '')} />
+                            </details>
+                          )
+                        if (p.type === 'tool' || p.type === 'tool_call') {
+                          const state = approvalOf(p)
+                          const pending = state === 'pending'
+                          const out = toolOut(p)
+                          const ask = String(p.toolName ?? '').includes('ask_user')
+                          return (
+                            <div key={i} className={`tool${pending ? ' pending' : ''}`}>
+                              <div className="tool-head">
+                                <span className="tool-name">{toolTitle(p.toolName)}</span>
+                                <span className="tool-state">
+                                  {pending ? '等你点头' : state === 'denied' ? '没让做' : state === 'answered' ? '答过了' : out ? '做完了' : '在做'}
+                                </span>
+                              </div>
+                              {p.input ? <div className="tool-args">{toolArgs(String(p.input))}</div> : null}
+                              {out ? <div className="tool-out">{out}</div> : null}
+                              {pending ? (
+                                ask ? (
+                                  <div className="tool-keys">
+                                    <input
+                                      className="tool-answer"
+                                      placeholder="它问你的，写在这儿"
+                                      value={answering && answering.toolCallId === p.toolCallId ? answering.text : ''}
+                                      onChange={(e) =>
+                                        setAnswering({ toolCallId: String(p.toolCallId), text: e.target.value })
+                                      }
+                                    />
+                                    <button
+                                      className="ghost tiny"
+                                      onClick={() =>
+                                        void decideTool(String(p.toolCallId), true, (answering && answering.toolCallId === p.toolCallId ? answering.text : '') || '')
+                                      }
+                                    >
+                                      回答
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <div className="tool-keys">
+                                    <button className="ghost tiny" onClick={() => void decideTool(String(p.toolCallId), true)}>
+                                      允许
+                                    </button>
+                                    <button className="ghost tiny" onClick={() => void decideTool(String(p.toolCallId), false)}>
+                                      不许
+                                    </button>
+                                  </div>
+                                )
+                              ) : null}
+                            </div>
+                          )
+                        }
+                        return null
+                      })
+                    )}
+                    {editTarget?.id !== msg.id && mode === 'live' ? (
+                      <div className="msg-keys">
+                        {plainText(msg.parts) ? (
+                          <button className="ghost tiny" onClick={() => void copyMsg(plainText(msg.parts))}>
+                            复制
+                          </button>
+                        ) : null}
+                        {plainText(msg.parts) ? (
+                          <button
+                            className="ghost tiny"
+                            onClick={() => speakMsg(msg.id, plainText(msg.parts))}
+                          >
+                            {speakingId === msg.id ? '停读' : '朗读'}
+                          </button>
+                        ) : null}
+                        {msg.role === 'user' ? (
+                          <button
+                            className="ghost tiny"
+                            onClick={() => setEditTarget({ id: msg.id, text: plainText(msg.parts) })}
+                          >
+                            改
+                          </button>
+                        ) : null}
+                        <button className="ghost tiny" onClick={() => void toggleFav(node.id)}>
+                          {node.isFavorite ? '已收了' : '收藏'}
+                        </button>
+                        <button className="ghost tiny" onClick={() => void forkAt(msg.id)}>
+                          另开一支
+                        </button>
+                        <button className="ghost tiny" onClick={() => void removeMsg(msg.id)}>
+                          删
+                        </button>
+                      </div>
+                    ) : null}
+                    {editTarget?.id !== msg.id &&
+                    mode === 'live' &&
+                    msg.role === 'assistant' &&
+                    rowIndex === rows.length - 1 &&
+                    !conv?.isGenerating ? (
                       <button className="again" onClick={() => void againAt(msg.id)}>
                         再来一次
                       </button>
@@ -936,37 +1310,63 @@ export default function App() {
               ))}
             </div>
             <div className="composer">
+              {attached.length ? (
+                <div className="attach-row">
+                  {attached.map((f) => (
+                    <span className="attach-chip" key={f.id}>
+                      {previews[f.url] ? <img src={previews[f.url]} alt="" /> : null}
+                      <span className="attach-name">{f.fileName}</span>
+                      <button
+                        className="attach-x"
+                        title="不带这个了"
+                        onClick={() => setAttached((list) => list.filter((x) => x.id !== f.id))}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
               <textarea
-                value={draft}
-                disabled={mode === 'offline' || !activeId}
-                placeholder={
-                  mode === 'offline'
-                    ? '备份快照只读 —— 连上手机才能接着聊'
-                    : activeId
-                      ? '写点什么…（Enter 发送，Shift+Enter 换行）'
-                      : '先点左边「新对话」'
-                }
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault()
-                    void doSend()
+                  value={draft}
+                  disabled={mode === 'offline' || !activeId}
+                  placeholder={
+                    mode === 'offline'
+                      ? '备份快照只读 —— 连上手机才能接着聊'
+                      : activeId
+                        ? '写点什么…（Enter 发送，Shift+Enter 换行）'
+                        : '先点左边「新对话」'
                   }
-                }}
-              />
-              {sending ? (
-                <button className="ghost stop" onClick={() => void stopNow()}>
-                  停下
-                </button>
-              ) : (
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault()
+                      void doSend()
+                    }
+                  }}
+                />
+              <div className="composer-row">
                 <button
-                  className="primary"
-                  disabled={mode === 'offline' || !draft.trim()}
-                  onClick={() => void doSend()}
+                  className="ghost attach-key"
+                  disabled={mode === 'offline' || !activeId}
+                  onClick={() => void pickFiles()}
                 >
-                  寄出
+                  附件
                 </button>
-              )}
+                {sending ? (
+                  <button className="ghost stop" onClick={() => void stopNow()}>
+                    停下
+                  </button>
+                ) : (
+                  <button
+                    className="primary"
+                    disabled={mode === 'offline' || (!draft.trim() && !attached.length)}
+                    onClick={() => void doSend()}
+                  >
+                    寄出
+                  </button>
+                )}
+              </div>
             </div>
           </>
         ) : (
