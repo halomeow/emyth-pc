@@ -93,10 +93,10 @@ export function LedgerPage({ conn, offline, onBack, wallpaper, wallOpacity }: Pr
             </div>
             {stats.recentDays.length ? (
               <div className="bars">
-                {stats.recentDays.map((d) => (
+                {stats.recentDays.map((d, i, all) => (
                   <div className="bar-col" key={d.date} title={`${d.date} · ${d.messages} 句`}>
                     <span className="bar" style={{ height: `${Math.max(2, (d.messages / peak) * 100)}%` }} />
-                    <span className="bar-day">{d.date.slice(5)}</span>
+                    {i % 5 === 0 || i === all.length - 1 ? <span className="bar-day">{d.date.slice(5)}</span> : null}
                   </div>
                 ))}
               </div>
