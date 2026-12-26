@@ -20,7 +20,13 @@ import type {
   SpeechProvider,
 } from './types'
 
-type Req = { url: string; method?: string; headers?: Record<string, string>; body?: string | null }
+type Req = {
+  url: string
+  method?: string
+  headers?: Record<string, string>
+  body?: string | null
+  timeout?: number
+}
 type Res = { ok: boolean; status: number; text: string; error?: string }
 
 declare global {
@@ -78,6 +84,7 @@ export async function fetchToken(base: string, password: string): Promise<string
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ password }),
+    timeout: 5000,
   })
   if (r.status !== 200) return null
   try {
@@ -95,10 +102,10 @@ async function getJson<T>(conn: Conn, path: string): Promise<T> {
 }
 
 export async function probe(conn: Conn): Promise<{ ok: boolean; note: string }> {
-  const r = await raw({ url: `${conn.base}/api/conversations`, headers: authHeaders(conn.token) })
+  const r = await raw({ url: `${conn.base}/api/conversations`, headers: authHeaders(conn.token), timeout: 5000 })
   if (r.status === 200) return { ok: true, note: '已连上手机端' }
   if (r.status === 401) return { ok: false, note: '令牌被拒：检查访问密码 / JWT 开关' }
-  if (r.status === 0) return { ok: false, note: '连不上：确认同一局域网、手机 Web 服务器已开启' }
+  if (r.status === 0) return { ok: false, note: `连不上（${r.error ?? '无应答'}）：确认同一局域网、手机 Web 服务器已开启` }
   return { ok: false, note: `服务返回 ${r.status}` }
 }
 

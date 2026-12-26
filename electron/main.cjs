@@ -418,19 +418,23 @@ function mediaUrl(file) {
 }
 
 // 单次请求：GET / POST，明文返回，状态码透传给渲染进程
-ipcMain.handle('emyth:request', async (_e, { url, method = 'GET', headers = {}, body = null }) => {
+ipcMain.handle('emyth:request', async (_e, { url, method = 'GET', headers = {}, body = null, timeout = 15000 }) => {
   try {
+    // 连接探测没超时的话，地址不可达时会干等几十秒才报"连不上"，看着就像在传数据
     const res = await fetch(url, {
       method,
       headers,
       body: body ?? undefined,
       cache: 'no-store',
       redirect: 'follow',
+      signal: AbortSignal.timeout(Math.max(1500, Math.min(120000, timeout))),
     })
     const text = await res.text()
     return { ok: true, status: res.status, text }
   } catch (err) {
-    return { ok: false, status: 0, text: '', error: String(err && err.message ? err.message : err) }
+    const msg = String(err && err.message ? err.message : err)
+    const friendly = /timeout|aborted/i.test(msg) ? `超时 ${Math.round(timeout / 1000)} 秒没应答` : msg
+    return { ok: false, status: 0, text: '', error: friendly }
   }
 })
 
