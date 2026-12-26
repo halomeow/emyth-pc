@@ -1,6 +1,7 @@
 // Silvermint 桌面版主进程：所有网络请求走这里，避开浏览器跨域限制
 // （手机端内置 Ktor API 没有开 CORS，渲染进程直接 fetch 会被拦）
 const { app, BrowserWindow, ipcMain, dialog, session, protocol } = require('electron')
+const { spawn } = require('node:child_process')
 const path = require('path')
 const fs = require('fs')
 const { Readable } = require('node:stream')
@@ -265,6 +266,58 @@ function registerMediaProtocol() {
     })
   })
 }
+
+// ——— 语音输入：借 Windows 自带的听写（SAPI / System.Speech），不往外发音频 ———
+// Electron 里 webkitSpeechRecognition 不可用，所以走系统那套：听一段、回一句文字。
+// 中文听写要有中文语音包（设置 → 时间和语言 → 语音）；没装会说听不出。
+const DICTATE_PS = `
+Add-Type -AssemblyName System.Speech
+$r = New-Object System.Speech.Recognition.SpeechRecognitionEngine
+try { $r.SetInputToDefaultAudioDevice() } catch { Write-Output "__NOMIC__"; exit 0 }
+$r.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar))
+$r.InitialSilenceTimeout = [TimeSpan]::FromSeconds(4)
+$r.BabbleTimeout = [TimeSpan]::FromSeconds(4)
+$r.EndSilenceTimeout = [TimeSpan]::FromSeconds(1.2)
+$res = $r.Recognize([TimeSpan]::FromSeconds([int]$env:SM_DICTATE_SECONDS))
+if ($res -ne $null) { Write-Output $res.Text }
+`
+
+ipcMain.handle('silk:dictate', async (_e, { seconds = 8 } = {}) => {
+  if (process.platform !== 'win32') {
+    return { ok: false, error: '语音输入用的是 Windows 自带听写，这台机器不是 Windows' }
+  }
+  const b64 = Buffer.from(DICTATE_PS, 'utf8').toString('base64')
+  return await new Promise((resolve) => {
+    const ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', b64], {
+      env: { ...process.env, SM_DICTATE_SECONDS: String(Math.max(3, Math.min(30, Number(seconds) || 8))) },
+      windowsHide: true,
+    })
+    let out = ''
+    const timer = setTimeout(() => {
+      try {
+        ps.kill()
+      } catch {
+        /* 已经退了 */
+      }
+    }, (Math.max(3, Math.min(30, Number(seconds) || 8)) + 8) * 1000)
+    ps.stdout.on('data', (d) => (out += d.toString()))
+    ps.stderr.on('data', (d) => (out += d.toString()))
+    ps.on('error', (e) => {
+      clearTimeout(timer)
+      resolve({ ok: false, error: `叫不动 PowerShell：${e}` })
+    })
+    ps.on('close', () => {
+      clearTimeout(timer)
+      const text = out.split(/\r?\n/).map((x) => x.trim()).filter(Boolean).join('')
+      if (text.includes('__NOMIC__')) return resolve({ ok: false, error: '没听到麦克风：确认它接着、没被别的应用占着' })
+      if (!text) return resolve({ ok: true, text: '' })
+      if (/exception|error|失败/i.test(text) && text.length > 120) {
+        return resolve({ ok: false, error: '听写出错：检查系统是否装了中文语音包' })
+      }
+      resolve({ ok: true, text })
+    })
+  })
+})
 
 // ——— 电脑这侧的 MCP：把本地曲库挂成手机 AI 能调的工具 ———
 const mcpState = { running: false, port: 0, token: '', url: '', error: '' }

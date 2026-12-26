@@ -2415,3 +2415,5 @@ button {
 .quick-row { display:flex; gap:16px; flex-wrap:wrap; padding-bottom:2px; }
 
 .move-row { padding-top: 8px; }
+
+.attach-key.on { color: var(--accent); border-bottom: 1px solid var(--accent); }

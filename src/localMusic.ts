@@ -32,6 +32,8 @@ declare global {
         previews?: Record<string, string>
         error?: string
       }>
+      /** Windows 自带听写：录一段、回一句文字 */
+      dictate?: (p: { seconds?: number }) => Promise<{ ok: boolean; text?: string; error?: string }>
       /** 电脑这侧的 MCP 端点：手机把 AI 的曲库工具接到这里 */
       mcpInfo: () => Promise<{ running: boolean; port: number; url: string; ip: string; token: string; error: string }>
       /** AI 从手机下过来的「放 / 停 / 暂停」 */

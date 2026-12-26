@@ -183,6 +183,7 @@ export default function App() {
     | 'speech'
   >('home')
   // 手机上的 AI 点了电脑的歌：指令落在这里，顺手把界面翻到唱片页
+  const [dictating, setDictating] = useState(false)
   const [moving, setMoving] = useState<{ id: string; name: string }[] | null>(null)
   const [quick, setQuick] = useState<{ id: string; title: string; content: string }[]>([])
   const [musicCmd, setMusicCmd] = useState<{ kind: 'play' | 'pause' | 'stop'; id?: string; title?: string; n: number } | null>(null)
@@ -1456,6 +1457,24 @@ export default function App() {
                   onClick={() => void pickFiles()}
                 >
                   附件
+                </button>
+                <button
+                  className={`ghost attach-key${dictating ? ' on' : ''}`}
+                  disabled={mode === 'offline' || dictating}
+                  title="用 Windows 自带的听写，录一句进输入框"
+                  onClick={() => {
+                    const bridge = window.silk?.dictate
+                    if (!bridge) return setNote('听写只在桌面端可用')
+                    setDictating(true)
+                    void bridge({ seconds: 8 }).then((r) => {
+                      setDictating(false)
+                      if (!r.ok) return setNote(r.error ?? '没听清')
+                      if (r.text) setDraft((v) => (v ? `${v}${r.text}` : r.text!))
+                      else setNote('这一句没听出来，再说一次')
+                    })
+                  }}
+                >
+                  {dictating ? '听着…' : '说话'}
                 </button>
                 {sending ? (
                   <button className="ghost stop" onClick={() => void stopNow()}>

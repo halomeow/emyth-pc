@@ -26,6 +26,7 @@ const music = {
 contextBridge.exposeInMainWorld('silk', {
   music,
   mcpInfo: () => ipcRenderer.invoke('silk:mcp:info'),
+  dictate: (payload) => ipcRenderer.invoke('silk:dictate', payload),
   onMusicCmd: (handler) => {
     const listener = (_e, cmd) => handler(cmd)
     ipcRenderer.on('silk:music:cmd', listener)
