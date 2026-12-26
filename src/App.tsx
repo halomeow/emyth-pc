@@ -24,6 +24,7 @@ import type { Conn, Conversation, ConversationListItem, Drive, ImportStats, Now 
 import type { MessageHit } from './api'
 import { Markdown } from './md'
 import { parsePair } from './pairing'
+import { Home } from './Home'
 
 type Saved = {
   phoneBase: string
@@ -87,6 +88,8 @@ export default function App() {
   const [mode, setMode] = useState<'live' | 'offline'>('live')
   const [fresh, setFresh] = useState<string | null>(null)
   const [streamNonce, setStreamNonce] = useState(0)
+  const [view, setView] = useState<'home' | 'chat'>('home')
+  const searchRef = useRef<HTMLInputElement | null>(null)
   const modeRef = useRef<'live' | 'offline'>('live')
   const [imported, setImported] = useState<{ importedAt: number; stats: ImportStats; source: string } | null>(null)
   const [importBusy, setImportBusy] = useState(false)
@@ -550,14 +553,51 @@ export default function App() {
     )
   }
 
+  if (view === 'home') {
+    return (
+      <Home
+        items={items}
+        mode={mode}
+        live={live}
+        imported={imported ? imported.stats.conversations : null}
+        note={note}
+        importBusy={importBusy}
+        offlineReady={offline.available()}
+        onOpen={(id) => {
+          setFresh(null)
+          setActiveId(id)
+          setView('chat')
+        }}
+        onNew={() => {
+          startNew()
+          setView('chat')
+        }}
+        onConnect={() => {
+          setConn(null)
+          setNote('')
+        }}
+        onImport={() => void runImport()}
+        onSearch={() => {
+          setView('chat')
+          window.setTimeout(() => searchRef.current?.focus(), 60)
+        }}
+        now={now}
+        drives={drives}
+      />
+    )
+  }
+
   return (
     <div className="shell">
       <aside className="side">
         <div className="side-head">
-          <span className="wordmark small">Emyth</span>
+          <button className="wordmark small wordmark-key" onClick={() => setView('home')} title="回主页">
+            Emyth
+          </button>
           <span className={`dot ${mode === 'offline' ? 'closed' : live}`} title={mode === 'offline' ? '离线' : live} />
         </div>
         <input
+          ref={searchRef}
           className="search"
           value={query}
           placeholder={searchMode === 'title' ? '搜索标题' : '搜索正文'}
@@ -591,7 +631,10 @@ export default function App() {
           </button>
         </div>
         {mode === 'live' ? (
-          <button className="new-chat" onClick={startNew}>
+          <button className="new-chat" onClick={() => {
+            startNew()
+            setView('chat')
+          }}>
             ＋ 新对话
           </button>
         ) : null}
@@ -604,6 +647,7 @@ export default function App() {
                   onClick={() => {
                     pendingNode.current = h.nodeId
                     setActiveId(h.conversationId)
+                    setView('chat')
                   }}
                 >
                   <span className="row-title">{h.title || '未命名'}</span>
@@ -618,6 +662,7 @@ export default function App() {
               onClick={() => {
                 setFresh(null)
                 setActiveId(it.id)
+                setView('chat')
               }}
             >
               <span className="row-title">{it.title || '未命名'}</span>
@@ -633,6 +678,9 @@ export default function App() {
         </div>
         {note && !note.startsWith('已连上') ? <div className="hint side-note">{note}</div> : null}
         <div className="side-foot">
+          <button className="ghost" onClick={() => setView('home')}>
+            回主页
+          </button>
           <button
             className="ghost"
             onClick={() => {
