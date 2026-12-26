@@ -164,3 +164,23 @@ src/styles.css        银调衬线视觉
 3. 设置页：把模型、助手、记忆搬到桌面可读可改
 4. 打包：`electron-builder` 出 dmg / exe / AppImage
 5. 真源迁移：把手机端这套 API 抽成 `:core-api` 纯 JVM 模块，跑在常驻服务上，桌面端不再依赖手机在线
+
+## 装包与以后更新
+
+```bash
+npm i            # 会顺带装 electron-builder / electron-updater（约 200 MB）
+npm run pack:win # 出 release/Silvermint-Setup-0.1.0.exe + .blockmap + latest.yml
+```
+
+- 安装包是 NSIS：可选安装目录、桌面快捷方式；`signAndEditExecutable: false` 让 Linux 上出包不必装 Wine
+- 以后更新只下差异：把 `latest.yml` / `.exe` / `.blockmap` 放到任意能匿名读的地方，运行时设 `SILVERMINT_UPDATE_URL` 指过去，启动时会静默检查；私有 GitHub 仓直接读要鉴权，所以不默认走 GitHub
+- `package.json` 的 `version` 每发一版要加一，否则不会触发更新
+
+## 包名换了，数据怎么过去
+
+`applicationId` 已改成 `dev.silvermint.app`，手机装上去是一个新应用，旧数据不会自动跟过来：
+
+1. 旧 app（`dev.emyth.app`）里「设置 → 备份」导出 zip
+2. 装新的 Silvermint，用同一份 zip 导入恢复
+
+桌面端的导入器也能读同一份 zip（连接页「手机不在线？从备份里看」）。
