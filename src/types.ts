@@ -159,3 +159,25 @@ export type Lorebook = {
 }
 
 export type Rites = { modeInjections: Rite[]; lorebooks: Lorebook[] }
+
+export type QuickMessage = { id: string; title: string; content: string }
+
+/** 服务商 / 发声器上可改的一栏；secret 表示打码显示 */
+export type ConfigField = { key: string; label: string; value: string; secret: boolean }
+
+export type Provider = {
+  id: string
+  type: string
+  name: string
+  enabled: boolean
+  models: number
+  fields: ConfigField[]
+}
+
+export type SpeechProvider = {
+  id: string
+  type: string
+  name: string
+  selected: boolean
+  fields: ConfigField[]
+}

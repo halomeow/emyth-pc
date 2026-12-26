@@ -15,6 +15,9 @@ import type {
   ChatModel,
   LocalTool,
   UploadedFile,
+  QuickMessage,
+  Provider,
+  SpeechProvider,
 } from './types'
 
 type Req = { url: string; method?: string; headers?: Record<string, string>; body?: string | null }
@@ -324,13 +327,51 @@ export async function xinchaoDrives(base: string, token: string): Promise<Drive[
 
 export const getMemories = (conn: Conn) => getJson<MemoryItem[]>(conn, '/api/memory')
 export const deleteMemory = (conn: Conn, id: number) => postAction(conn, `/api/memory/${id}/delete`)
+export const addMemory = (conn: Conn, content: string) => postAction(conn, '/api/memory/add', { content })
+export const updateMemory = (conn: Conn, id: number, content: string) =>
+  postAction(conn, `/api/memory/${id}/update`, { content })
 
 export const getFavorites = (conn: Conn) => getJson<FavoriteItem[]>(conn, '/api/favorites')
 export const deleteFavorite = (conn: Conn, id: string) => postAction(conn, '/api/favorites/delete', { id })
+export const updateFavorite = (conn: Conn, id: string, patch: { customName?: string; tags?: string[] }) =>
+  postAction(conn, '/api/favorites/update', { id, ...patch })
 
 export const getStats = (conn: Conn) => getJson<Stats>(conn, '/api/stats')
 export const getAssistants = (conn: Conn) => getJson<AssistantSummary[]>(conn, '/api/assistants')
 export const getRites = (conn: Conn) => getJson<Rites>(conn, '/api/rites')
+export const patchRite = (
+  conn: Conn,
+  patch: {
+    kind: 'mode' | 'lorebook' | 'entry'
+    id: string
+    entryId?: string
+    name?: string
+    description?: string
+    enabled?: boolean
+    content?: string
+  },
+) => postAction(conn, '/api/rites/patch', patch)
+
+export const getQuickMessages = (conn: Conn) => getJson<QuickMessage[]>(conn, '/api/quick-messages')
+
+export const getProviders = (conn: Conn) => getJson<Provider[]>(conn, '/api/providers')
+export const updateProvider = (
+  conn: Conn,
+  id: string,
+  patch: { name?: string; enabled?: boolean; fields?: Record<string, string> },
+) => postAction(conn, '/api/providers/update', { id, ...patch })
+
+export const getSpeech = (conn: Conn) => getJson<SpeechProvider[]>(conn, '/api/speech')
+export const updateSpeech = (
+  conn: Conn,
+  id: string,
+  patch: { select?: boolean; name?: string; fields?: Record<string, string> },
+) => postAction(conn, '/api/speech/update', { id, ...patch })
+
+export const regenerateTitle = (conn: Conn, id: string) =>
+  postAction(conn, `/api/conversations/${id}/regenerate-title`)
+export const moveConversation = (conn: Conn, id: string, assistantId: string) =>
+  postAction(conn, `/api/conversations/${id}/move`, { assistantId })
 export const switchAssistant = (conn: Conn, assistantId: string) =>
   postAction(conn, '/api/settings/assistant', { assistantId })
 

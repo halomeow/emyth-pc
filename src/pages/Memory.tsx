@@ -1,8 +1,7 @@
-// 记忆柜：助手记下来的事，一条一条摊在桌面上。
-// 只读 + 删除；新增记忆这件事仍然归手机端（它知道上下文）。
+// 记忆柜：助手记下来的事。电脑上也能写一条、改一条——写回的是手机那份。
 import React, { useEffect, useMemo, useState } from 'react'
 import type { Conn, MemoryItem } from '../types'
-import { deleteMemory, getMemories } from '../api'
+import { addMemory, deleteMemory, getMemories, updateMemory } from '../api'
 import { Empty, Fail, Frame, Loading } from './Frame'
 
 type Props = {
@@ -19,13 +18,15 @@ export function MemoryPage({ conn, offline, onBack, wallpaper, wallOpacity }: Pr
   const [error, setError] = useState('')
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState<number | null>(null)
+  const [fresh, setFresh] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [editing, setEditing] = useState<{ id: number; text: string } | null>(null)
 
   async function load() {
     if (!conn) return
     setState('loading')
     try {
-      const list = await getMemories(conn)
-      setItems(list)
+      setItems(await getMemories(conn))
       setState('ready')
     } catch (e) {
       setError(String(e))
@@ -49,12 +50,39 @@ export function MemoryPage({ conn, offline, onBack, wallpaper, wallOpacity }: Pr
     return items.filter((m) => m.content.includes(t))
   }, [items, q])
 
+  async function add() {
+    if (!conn || !fresh.trim() || saving) return
+    setSaving(true)
+    try {
+      if (await addMemory(conn, fresh.trim())) {
+        setFresh('')
+        await load()
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function commitEdit() {
+    if (!conn || !editing) return
+    const text = editing.text.trim()
+    if (!text) return
+    setBusy(editing.id)
+    try {
+      if (await updateMemory(conn, editing.id, text)) {
+        setItems((list) => list.map((m) => (m.id === editing.id ? { ...m, content: text } : m)))
+        setEditing(null)
+      }
+    } finally {
+      setBusy(null)
+    }
+  }
+
   async function remove(id: number) {
     if (!conn) return
     setBusy(id)
     try {
-      const ok = await deleteMemory(conn, id)
-      if (ok) setItems((list) => list.filter((m) => m.id !== id))
+      if (await deleteMemory(conn, id)) setItems((list) => list.filter((m) => m.id !== id))
     } finally {
       setBusy(null)
     }
@@ -76,19 +104,63 @@ export function MemoryPage({ conn, offline, onBack, wallpaper, wallOpacity }: Pr
     >
       {state === 'loading' ? <Loading /> : null}
       {state === 'fail' ? <Fail text={error} onRetry={offline ? undefined : load} /> : null}
+
+      {state === 'ready' ? (
+        <section className="write">
+          <textarea
+            className="write-area"
+            rows={2}
+            value={fresh}
+            placeholder="往里添一条：她该一直记得的事。"
+            onChange={(e) => setFresh(e.target.value)}
+          />
+          <div className="write-foot">
+            <button className="ghost save" disabled={!fresh.trim() || saving} onClick={() => void add()}>
+              {saving ? '写回中…' : '记下'}
+            </button>
+            <span className="edit-note">写回手机那一份；撤销要去手机上删。</span>
+          </div>
+        </section>
+      ) : null}
+
       {state === 'ready' && shown.length === 0 ? (
-        <Empty text={items.length ? '没有符合的条目' : '这一柜还是空的。等助手把值得记住的事放进去，它会出现在这儿。'} />
+        <Empty text={items.length ? '没有符合的条目' : '这一柜还是空的。上面写一条，或者等助手把值得记住的事放进去。'} />
       ) : null}
       {state === 'ready' && shown.length ? (
         <div className="cards">
           {shown.map((m) => (
             <article className="card" key={m.id}>
-              <div className="card-text">{m.content}</div>
+              {editing?.id === m.id ? (
+                <div className="card-edit">
+                  <textarea
+                    value={editing.text}
+                    rows={3}
+                    onChange={(e) => setEditing({ id: m.id, text: e.target.value })}
+                  />
+                  <div className="msg-edit-keys">
+                    <button className="ghost save" disabled={busy === m.id} onClick={() => void commitEdit()}>
+                      存回手机
+                    </button>
+                    <button className="ghost" onClick={() => setEditing(null)}>
+                      算了
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="card-text">{m.content}</div>
+              )}
               <div className="card-foot">
                 <span className="card-meta">#{m.id}</span>
-                <button className="ghost tiny" disabled={busy === m.id} onClick={() => void remove(m.id)}>
-                  {busy === m.id ? '删…' : '删掉'}
-                </button>
+                <span className="comp-keys">
+                  {editing?.id === m.id ? null : (
+                    <button className="ghost tiny" onClick={() => setEditing({ id: m.id, text: m.content })}>
+                      改
+                    </button>
+                  )}
+                  <button className="ghost tiny" disabled={busy === m.id} onClick={() => void remove(m.id)}>
+                    {busy === m.id ? '删…' : '删掉'}
+                  </button>
+                </span>
               </div>
             </article>
           ))}

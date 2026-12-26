@@ -2,12 +2,15 @@ const { contextBridge, ipcRenderer } = require('electron')
 const { Buffer } = require('node:buffer')
 
 // 调试用：允许用环境变量预置连接参数，便于无人值守冒烟测试
+// 新名字优先，旧 EMYTH_* 继续认，免得老脚本一夜失效
+const envOf = (key) => process.env[`SILVERMINT_${key}`] ?? process.env[`EMYTH_${key}`] ?? ''
+
 const boot = {
-  phoneBase: process.env.EMYTH_PHONE || '',
-  password: process.env.EMYTH_PASSWORD || '',
-  xBase: process.env.EMYTH_X || '',
-  xToken: process.env.EMYTH_X_TOKEN || '',
-  pair: process.env.EMYTH_PAIR || '',
+  phoneBase: envOf('PHONE'),
+  password: envOf('PASSWORD'),
+  xBase: envOf('X'),
+  xToken: envOf('X_TOKEN'),
+  pair: envOf('PAIR'),
 }
 
 // 私语唱片：本地曲库（歌在你自己硬盘上，主进程只记路径）+ silkmedia:// 取流地址

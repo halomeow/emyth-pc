@@ -2281,3 +2281,85 @@ button {
   letter-spacing: 0.02em;
   word-break: break-all;
 }
+
+/* 能写的柜子：一条写着的地方，不加框 */
+.write {
+  margin: 6px 0 34px;
+  max-width: 780px;
+}
+
+.write-area {
+  width: 100%;
+  resize: vertical;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--hair);
+  outline: none;
+  font-family: var(--serif);
+  font-size: 14.5px;
+  line-height: 1.85;
+  padding: 6px 0;
+}
+
+.write-foot {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.card-edit textarea {
+  width: 100%;
+  resize: vertical;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--hair);
+  outline: none;
+  font-family: var(--serif);
+  font-size: 14.5px;
+  line-height: 1.85;
+  padding: 4px 0 6px;
+}
+
+.inline-write {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 12px;
+}
+
+.inline-write input {
+  flex: 1;
+  max-width: 380px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--hair);
+  outline: none;
+  font-family: var(--serif);
+  font-size: 14px;
+  padding: 5px 0;
+}
+
+.tag-row {
+  margin-top: 10px;
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.rite-edit {
+  margin-top: 6px;
+}
+
+.rite-name-input {
+  width: 100%;
+  max-width: 420px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--hair);
+  outline: none;
+  font-family: var(--serif);
+  font-size: 14px;
+  padding: 5px 0;
+  margin-bottom: 8px;
+}

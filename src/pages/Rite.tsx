@@ -1,7 +1,7 @@
 // 咒文：模式注入与世界书。桌面端只摊开给你看，改内容仍然回手机。
 import React, { useEffect, useState } from 'react'
 import type { Conn, Rites } from '../types'
-import { getRites } from '../api'
+import { getRites, patchRite } from '../api'
 import { Empty, Fail, Frame, Loading } from './Frame'
 
 type Props = {
@@ -17,6 +17,8 @@ export function RitePage({ conn, offline, onBack, wallpaper, wallOpacity }: Prop
   const [state, setState] = useState<'loading' | 'ready' | 'fail'>('loading')
   const [error, setError] = useState('')
   const [open, setOpen] = useState<string | null>(null)
+  const [draft, setDraft] = useState<{ kind: 'mode' | 'lorebook' | 'entry'; id: string; entryId?: string; name: string; content: string } | null>(null)
+  const [saving, setSaving] = useState(false)
 
   async function load() {
     if (!conn) return
@@ -39,6 +41,39 @@ export function RitePage({ conn, offline, onBack, wallpaper, wallOpacity }: Prop
     void load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conn?.base, offline])
+
+  function begin(kind: 'mode' | 'lorebook' | 'entry', id: string, name: string, content: string, entryId?: string) {
+    setDraft({ kind, id, entryId, name, content })
+  }
+
+  async function saveDraft() {
+    if (!conn || !draft) return
+    setSaving(true)
+    try {
+      const ok = await patchRite(conn, {
+        kind: draft.kind,
+        id: draft.id,
+        entryId: draft.entryId,
+        name: draft.name,
+        content: draft.content,
+      })
+      if (ok) {
+        setDraft(null)
+        await load()
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function toggle(kind: 'mode' | 'lorebook' | 'entry', id: string, enabled: boolean, entryId?: string) {
+    if (!conn) return
+    await patchRite(conn, { kind, id, entryId, enabled })
+    await load()
+  }
+
+  const editing = (kind: string, id: string, entryId?: string) =>
+    draft && draft.kind === kind && draft.id === id && (entryId ? draft.entryId === entryId : !draft.entryId)
 
   const total = (rites?.modeInjections.length ?? 0) + (rites?.lorebooks.length ?? 0)
 
@@ -68,7 +103,44 @@ export function RitePage({ conn, offline, onBack, wallpaper, wallOpacity }: Prop
                 <span className="rite-where">{r.position}</span>
                 {r.enabled ? null : <span className="rite-off">已停用</span>}
               </button>
-              {open === r.id ? <pre className="rite-text">{r.content || '（空）'}</pre> : null}
+              {open === r.id ? (
+                editing('mode', r.id) ? (
+                  <div className="rite-edit">
+                    <input
+                      className="rite-name-input"
+                      value={draft!.name}
+                      placeholder="名字"
+                      onChange={(e) => setDraft({ ...draft!, name: e.target.value })}
+                    />
+                    <textarea
+                      className="prompt-area"
+                      rows={5}
+                      value={draft!.content}
+                      onChange={(e) => setDraft({ ...draft!, content: e.target.value })}
+                    />
+                    <div className="msg-edit-keys">
+                      <button className="ghost save" disabled={saving} onClick={() => void saveDraft()}>
+                        存回手机
+                      </button>
+                      <button className="ghost" onClick={() => setDraft(null)}>
+                        算了
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rite-edit">
+                    <pre className="rite-text">{r.content || '（空）'}</pre>
+                    <div className="msg-edit-keys">
+                      <button className="ghost tiny" onClick={() => begin('mode', r.id, r.name, r.content)}>
+                        改
+                      </button>
+                      <button className="ghost tiny" onClick={() => void toggle('mode', r.id, !r.enabled)}>
+                        {r.enabled ? '停用' : '启用'}
+                      </button>
+                    </div>
+                  </div>
+                )
+              ) : null}
             </article>
           ))}
         </section>
@@ -89,6 +161,14 @@ export function RitePage({ conn, offline, onBack, wallpaper, wallOpacity }: Prop
               </button>
               {open === b.id ? (
                 <div className="rite-book">
+                  <div className="msg-edit-keys">
+                    <button className="ghost tiny" onClick={() => begin('lorebook', b.id, b.name, b.description)}>
+                      改这本题解
+                    </button>
+                    <button className="ghost tiny" onClick={() => void toggle('lorebook', b.id, !b.enabled)}>
+                      {b.enabled ? '停用' : '启用'}
+                    </button>
+                  </div>
                   {b.description ? <div className="rite-desc">{b.description}</div> : null}
                   {b.entries.map((e) => (
                     <div className="rite-entry" key={e.id}>
@@ -96,7 +176,41 @@ export function RitePage({ conn, offline, onBack, wallpaper, wallOpacity }: Prop
                         <span>{e.name || '未命名'}</span>
                         {e.keywords.length ? <span className="rite-kw">{e.keywords.join(' / ')}</span> : null}
                       </div>
-                      <pre className="rite-text">{e.content || '（空）'}</pre>
+                      {editing('entry', b.id, e.id) ? (
+                        <div className="rite-edit">
+                          <input
+                            className="rite-name-input"
+                            value={draft!.name}
+                            onChange={(ev) => setDraft({ ...draft!, name: ev.target.value })}
+                          />
+                          <textarea
+                            className="prompt-area"
+                            rows={5}
+                            value={draft!.content}
+                            onChange={(ev) => setDraft({ ...draft!, content: ev.target.value })}
+                          />
+                          <div className="msg-edit-keys">
+                            <button className="ghost save" disabled={saving} onClick={() => void saveDraft()}>
+                              存回手机
+                            </button>
+                            <button className="ghost" onClick={() => setDraft(null)}>
+                              算了
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <pre className="rite-text">{e.content || '（空）'}</pre>
+                          <div className="msg-edit-keys">
+                            <button className="ghost tiny" onClick={() => begin('entry', b.id, e.name, e.content, e.id)}>
+                              改
+                            </button>
+                            <button className="ghost tiny" onClick={() => void toggle('entry', b.id, !e.enabled, e.id)}>
+                              {e.enabled ? '停用' : '启用'}
+                            </button>
+                          </div>
+                        </>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -106,7 +220,7 @@ export function RitePage({ conn, offline, onBack, wallpaper, wallOpacity }: Prop
         </section>
       ) : null}
 
-      <div className="page-tail">桌面端只读。哪条注入挂在哪位伴生身上，可以在「伴生」页里看数字，改还是回手机。</div>
+      <div className="page-tail">改的是手机那份；哪条注入挂在哪位伴生身上，在「伴生」页里选。条目要新加、关键词要改，仍回手机。</div>
     </Frame>
   )
 }
