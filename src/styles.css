@@ -2363,3 +2363,53 @@ button {
   padding: 5px 0;
   margin-bottom: 8px;
 }
+
+/* 能写的柜子里的「存回手机」：一条下划线，不加底色 */
+.ghost.save {
+  color: var(--ink);
+  border-bottom: 1px solid var(--ink);
+  padding-bottom: 2px;
+}
+
+.ghost.save[disabled] {
+  color: var(--ink-3);
+  border-bottom-color: var(--hair);
+}
+
+/* 服务商 / 发声：一家一段，靠线分开 */
+.provider {
+  padding: 18px 0;
+  border-top: 1px solid var(--hair);
+}
+
+.provider-head {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+}
+
+.provider-type {
+  font-size: 9.5px;
+  letter-spacing: 0.16em;
+  color: var(--ink-3);
+  text-transform: uppercase;
+}
+
+.provider-name {
+  flex: 1;
+  max-width: 320px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--hair);
+  outline: none;
+  font-family: var(--serif);
+  font-size: 15px;
+  padding: 4px 0;
+}
+
+.provider .field {
+  margin-top: 14px;
+  max-width: 520px;
+}
+
+.quick-row { display:flex; gap:16px; flex-wrap:wrap; padding-bottom:2px; }

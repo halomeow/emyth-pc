@@ -50,7 +50,7 @@ const assistantStore = [
     mcpServerIds: [],
     modeInjectionIds: ['r-1', 'r-2'],
     lorebookIds: ['b-1'],
-    quickMessageIds: [],
+    quickMessageIds: ['q-1'],
   },
   {
     id: 'a-2',
@@ -555,6 +555,63 @@ http
     }
     if (p === '/api/assistants') {
       return json(res, 200, assistantStore)
+    }
+    if (p === '/api/quick-messages') {
+      return json(res, 200, [
+        { id: 'q-1', title: '今天雾很大', content: '今天雾很大，檐口那道缝又漏风了。' },
+        { id: 'q-2', title: '放首歌', content: '放一张唱片吧，要雨天那张。' },
+      ])
+    }
+    if (p === '/api/providers') {
+      return json(res, 200, [
+        { id: 'p-1', type: 'Openai', name: 'Anthropic 直连', enabled: true, models: 3, fields: [
+          { key: 'apiKey', label: '密钥', value: 'sk-mock', secret: true },
+          { key: 'baseUrl', label: '地址', value: 'https://api.anthropic.com/v1', secret: false },
+        ] },
+      ])
+    }
+    if (p === '/api/providers/update' && req.method === 'POST') {
+      const b = await body(req)
+      console.log(`[mock] provider patch ${b.id} ${JSON.stringify(b.fields || {})}`)
+      return json(res, 200, { status: 'ok' })
+    }
+    if (p === '/api/speech') {
+      return json(res, 200, [
+        { id: 's-1', type: 'SystemTTS', name: '本机发声', selected: true, fields: [
+          { key: 'speechRate', label: '语速', value: '1.0', secret: false },
+          { key: 'pitch', label: '音高', value: '1.0', secret: false },
+        ] },
+      ])
+    }
+    if (p === '/api/speech/update' && req.method === 'POST') {
+      const b = await body(req)
+      console.log(`[mock] speech patch ${b.id} ${JSON.stringify(b.fields || {})}`)
+      return json(res, 200, { status: 'ok' })
+    }
+    if (p === '/api/memory/add' && req.method === 'POST') {
+      const b = await body(req)
+      memoryStore.active.push({ id: memoryStore.active.length + 10, content: b.content, createdAt: now() })
+      return json(res, 200, { status: 'ok' })
+    }
+    const memUpd = /^\/api\/memory\/(\d+)\/update$/.exec(p)
+    if (memUpd && req.method === 'POST') {
+      const b = await body(req)
+      memoryStore.active = memoryStore.active.map((m) => (m.id === Number(memUpd[1]) ? { ...m, content: b.content } : m))
+      return json(res, 200, { status: 'ok' })
+    }
+    if (p === '/api/favorites/update' && req.method === 'POST') {
+      const b = await body(req)
+      const item = favoriteStore.find((f) => f.id === b.id)
+      if (item) {
+        if (b.customName !== undefined) item.customName = b.customName || null
+        if (b.tags) item.tags = b.tags
+      }
+      return json(res, 200, { status: 'ok' })
+    }
+    if (p === '/api/rites/patch' && req.method === 'POST') {
+      const b = await body(req)
+      console.log(`[mock] rite patch ${b.kind} ${b.id}`)
+      return json(res, 200, { status: 'ok' })
     }
     if (p === '/api/models') {
       return json(res, 200, [

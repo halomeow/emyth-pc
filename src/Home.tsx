@@ -18,6 +18,8 @@ const TILES: Tile[] = [
   { key: 'music', cn: '音乐', en: 'MUSIC', note: '私语唱片 + 雾室' },
   { key: 'rite', cn: '咒文', en: 'RITES', note: '注入与世界书' },
   { key: 'tide', cn: '心潮', en: 'TIDE', note: '此刻的念' },
+  { key: 'providers', cn: '服务商', en: 'PROVIDER', note: '密钥与地址' },
+  { key: 'speech', cn: '发声', en: 'SPEECH', note: '语速与音色' },
   { key: 'pact', cn: '机枢', en: 'PACT', note: '连接与设置' },
 ]
 

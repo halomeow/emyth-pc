@@ -19,6 +19,9 @@ import {
   deleteMessage,
   editMessage,
   forkConversation,
+  regenerateTitle,
+  getQuickMessages,
+  getAssistants,
   saveText,
   toggleNodeFavorite,
   toolApproval,
@@ -50,6 +53,7 @@ import { FavoritePage } from './pages/Favorite'
 import { MusicPage } from './pages/Music'
 import { RitePage } from './pages/Rite'
 import { TidePage } from './pages/Tide'
+import { ProvidersPage, SpeechPage } from './pages/Config'
 import { Scan } from './Scan'
 
 type Saved = {
@@ -165,9 +169,20 @@ export default function App() {
   const [fresh, setFresh] = useState<string | null>(null)
   const [streamNonce, setStreamNonce] = useState(0)
   const [view, setView] = useState<
-    'home' | 'chat' | 'memory' | 'ledger' | 'companion' | 'favorite' | 'music' | 'rite' | 'tide'
+    'home'
+    | 'chat'
+    | 'memory'
+    | 'ledger'
+    | 'companion'
+    | 'favorite'
+    | 'music'
+    | 'rite'
+    | 'tide'
+    | 'providers'
+    | 'speech'
   >('home')
   // 手机上的 AI 点了电脑的歌：指令落在这里，顺手把界面翻到唱片页
+  const [quick, setQuick] = useState<{ id: string; title: string; content: string }[]>([])
   const [musicCmd, setMusicCmd] = useState<{ kind: 'play' | 'pause' | 'stop'; id?: string; title?: string; n: number } | null>(null)
   const searchRef = useRef<HTMLInputElement | null>(null)
   const modeRef = useRef<'live' | 'offline'>('live')
@@ -725,6 +740,14 @@ export default function App() {
       const a = await getAssistant(target)
       setAssistant(a)
       setWallpaper(await loadBackground(target, a))
+      // 输入框上方的快捷短语：跟着当前这位助手的勾选走
+      const [all, list] = await Promise.all([
+        getQuickMessages(target).catch(() => [] as { id: string; title: string; content: string }[]),
+        getAssistants(target).catch(() => []),
+      ])
+      const me = list.find((x) => x.isCurrent)
+      const ids = me?.quickMessageIds ?? []
+      setQuick(ids.length ? all.filter((q) => ids.includes(q.id)) : [])
     } catch {
       setAssistant(null)
       setWallpaper(null)
@@ -888,6 +911,8 @@ export default function App() {
         />
       )
     if (view === 'music') return <MusicPage {...common} cmd={musicCmd} />
+    if (view === 'providers') return <ProvidersPage {...common} />
+    if (view === 'speech') return <SpeechPage {...common} />
     if (view === 'rite') return <RitePage {...common} />
     if (view === 'tide')
       return (
@@ -944,7 +969,18 @@ export default function App() {
             setNote('')
             return
           }
-          setView(key as 'memory' | 'ledger' | 'companion' | 'favorite' | 'music' | 'rite' | 'tide')
+          setView(
+            key as
+              | 'memory'
+              | 'ledger'
+              | 'companion'
+              | 'favorite'
+              | 'music'
+              | 'rite'
+              | 'tide'
+              | 'providers'
+              | 'speech',
+          )
         }}
         wallpaper={wallpaper}
         wallOpacity={wallAlpha}
@@ -1107,6 +1143,19 @@ export default function App() {
                   <div className="head-keys">
                     <button className="ghost" onClick={beginTitle}>
                       改名
+                    </button>
+                    <button
+                      className="ghost"
+                      title="让手机上的模型按这段对话重新起一个标题"
+                      onClick={() => {
+                        if (!conn || !conv) return
+                        void regenerateTitle(conn, conv.id).then((ok) => {
+                          setNote(ok ? '让她重新起名了，标题随后自己到' : '重起名被拒')
+                          void refreshList()
+                        })
+                      }}
+                    >
+                      重起名
                     </button>
                     <button className="ghost" onClick={() => void togglePin()}>
                       {conv.isPinned ? '取消置顶' : '置顶'}
@@ -1310,6 +1359,20 @@ export default function App() {
               ))}
             </div>
             <div className="composer">
+              {quick.length ? (
+                <div className="quick-row">
+                  {quick.map((q) => (
+                    <button
+                      key={q.id}
+                      className="ghost tiny"
+                      title={q.content}
+                      onClick={() => setDraft((v) => (v ? `${v}${q.content}` : q.content))}
+                    >
+                      {q.title || q.content.slice(0, 8)}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
               {attached.length ? (
                 <div className="attach-row">
                   {attached.map((f) => (

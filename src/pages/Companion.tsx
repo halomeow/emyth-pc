@@ -2,11 +2,12 @@
 // 这一页不只看，还能改：名字、系统提示词、模型、思考档位、记忆开关、
 // 本地工具、注入与世界书。全部写回手机那份设置，电脑不存第二份。
 import React, { useEffect, useMemo, useState } from 'react'
-import type { AssistantSummary, ChatModel, Conn, LocalTool, Rites } from '../types'
+import type { AssistantSummary, ChatModel, Conn, LocalTool, QuickMessage, Rites } from '../types'
 import {
   getAssistants,
   getLocalTools,
   getModels,
+  getQuickMessages,
   getRites,
   saveAssistantProfile,
   setAssistantInjections,
@@ -76,6 +77,7 @@ export function CompanionPage({ conn, offline, onBack, wallpaper, wallOpacity, o
   const [models, setModels] = useState<ChatModel[]>([])
   const [tools, setTools] = useState<LocalTool[]>([])
   const [rites, setRites] = useState<Rites>({ modeInjections: [], lorebooks: [] })
+  const [quick, setQuick] = useState<QuickMessage[]>([])
 
   // 正在改的那位，以及他手机上的原样（用来判断哪些没改）
   const [editing, setEditing] = useState<string | null>(null)
@@ -90,12 +92,14 @@ export function CompanionPage({ conn, offline, onBack, wallpaper, wallOpacity, o
     if (!conn) return
     setState('loading')
     try {
-      const [as, ms, ts, rs] = await Promise.all([
+      const [as, ms, ts, rs, qm] = await Promise.all([
         getAssistants(conn),
         getModels(conn).catch(() => [] as ChatModel[]),
         getLocalTools(conn).catch(() => [] as LocalTool[]),
         getRites(conn).catch(() => ({ modeInjections: [], lorebooks: [] }) as Rites),
+        getQuickMessages(conn).catch(() => [] as QuickMessage[]),
       ])
+      setQuick(qm)
       setItems(as)
       setModels(ms)
       setTools(ts)
@@ -143,7 +147,7 @@ export function CompanionPage({ conn, offline, onBack, wallpaper, wallOpacity, o
     setDraft((d) => (d ? { ...d, [key]: value } : d))
   }
 
-  function flip(key: 'tools' | 'modeInjectionIds' | 'lorebookIds', item: string) {
+  function flip(key: 'tools' | 'modeInjectionIds' | 'lorebookIds' | 'quickMessageIds', item: string) {
     setDraft((d) => {
       if (!d) return d
       const list = d[key]
@@ -354,6 +358,24 @@ export function CompanionPage({ conn, offline, onBack, wallpaper, wallOpacity, o
               {tools.length === 0 ? <span className="opt-hint">手机上没读到工具清单</span> : null}
             </div>
             <div className="opt-hint">开着「私语唱片」「雾室」的助手才点得动唱片页。</div>
+          </div>
+
+          <div className="opt-block">
+            <div className="opt-cap">快捷消息</div>
+            <div className="opt-tools">
+              {quick.map((q) => (
+                <button
+                  key={q.id}
+                  className={`mode${draft.quickMessageIds.includes(q.id) ? ' on' : ''}`}
+                  title={q.content}
+                  onClick={() => flip('quickMessageIds', q.id)}
+                >
+                  {q.title || q.content.slice(0, 8)}
+                </button>
+              ))}
+              {quick.length === 0 ? <span className="opt-hint">手机上还没有快捷消息</span> : null}
+            </div>
+            <div className="opt-hint">点中的会出现在聊天页输入框上方，点一下填进这句话。</div>
           </div>
 
           <div className="opt-block">
