@@ -55,7 +55,8 @@
       {
         "from": "package.json",
         "to": "package.json"
-      }
+      },
+      "package.json"
     ],
     "win": {
       "target": [
