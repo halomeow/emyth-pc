@@ -61,7 +61,12 @@ for (const [name, input, expect] of cases) {
 {
   const noPass = 'emyth://pair/v1/' + btoa(JSON.stringify({ v: 1, e: ['1.2.3.4:8080'], x: 99999999999 }))
   const r = parsePair(noPass, now)
-  ok('缺口令 → 报错', !r.ok && r.error.includes('口令'), r.ok ? 'ok' : r.error)
+  ok('缺口令字段 → 报错', !r.ok && r.error.includes('口令'), r.ok ? 'ok' : r.error)
+}
+{
+  const emptyPass = encodePair({ endpoints: ['1.2.3.4:8080'], password: '', now })
+  const r = parsePair(emptyPass, now)
+  ok('无口令场景（空串）→ 可解析', r.ok && r.password === '', r.ok ? 'ok' : r.error)
 }
 {
   const noAddr = 'emyth://pair/v1/' + btoa(JSON.stringify({ v: 1, e: [], c: 'x', x: 99999999999 }))

@@ -136,6 +136,95 @@ export function watchInvalidate(
   return () => {}
 }
 
+// ——— 会话级实时流 ———
+
+/** 手机端 `/api/conversations/{id}/stream` 的三种事件（ConversationRoutes.kt:330-410） */
+export type ConvStreamEvent =
+  | { type: 'snapshot'; seq: number; conversation: Conversation }
+  | {
+      type: 'node_update'
+      seq: number
+      nodeId: string
+      nodeIndex: number
+      node: Conversation['messages'][number]
+      updateAt: number
+      isGenerating: boolean
+    }
+  | { type: 'error'; message: string }
+
+export function watchConversation(
+  conn: Conn,
+  id: string,
+  onEvent: (e: ConvStreamEvent) => void,
+  onState: (s: 'open' | 'closed' | 'error') => void,
+): () => void {
+  const sid = `conv-${id.slice(0, 8)}-${Math.random().toString(36).slice(2)}`
+  if (!window.emyth) {
+    onState('error')
+    return () => {}
+  }
+  const off = window.emyth.onSse((m) => {
+    if (m.id !== sid) return
+    if (m.kind === 'closed') return onState('closed')
+    if (m.kind === 'error') return onState('error')
+    if (m.kind !== 'event' || !m.data) return
+    let payload: unknown
+    try {
+      payload = JSON.parse(m.data)
+    } catch {
+      return
+    }
+    if (m.event === 'snapshot') {
+      const p = payload as { seq: number; conversation: Conversation }
+      if (p?.conversation?.id === id) onEvent({ type: 'snapshot', seq: p.seq, conversation: p.conversation })
+    } else if (m.event === 'node_update') {
+      onEvent({ type: 'node_update', ...(payload as Omit<Extract<ConvStreamEvent, { type: 'node_update' }>, 'type'>) })
+    } else if (m.event === 'error') {
+      const p = payload as { message?: string }
+      onEvent({ type: 'error', message: p?.message ?? '生成出错' })
+    }
+  })
+  window.emyth.sseStart({ id: sid, url: `${conn.base}/api/conversations/${id}/stream`, headers: authHeaders(conn.token) })
+  onState('open')
+  return () => {
+    off()
+    window.emyth?.sseStop({ id: sid })
+  }
+}
+
+async function postAction(conn: Conn, path: string, body?: unknown, okCodes = [200, 202]): Promise<boolean> {
+  const r = await raw({
+    url: `${conn.base}${path}`,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders(conn.token) },
+    body: body === undefined ? null : JSON.stringify(body),
+  })
+  return okCodes.includes(r.status)
+}
+
+export const stopGeneration = (conn: Conn, id: string) => postAction(conn, `/api/conversations/${id}/stop`)
+export const regenerateAt = (conn: Conn, id: string, messageId: string) =>
+  postAction(conn, `/api/conversations/${id}/regenerate`, { messageId })
+export const selectNode = (conn: Conn, id: string, nodeId: string, selectIndex: number) =>
+  postAction(conn, `/api/conversations/${id}/nodes/${nodeId}/select`, { selectIndex })
+export const renameConversation = (conn: Conn, id: string, title: string) =>
+  postAction(conn, `/api/conversations/${id}/title`, { title })
+export const pinConversation = (conn: Conn, id: string) => postAction(conn, `/api/conversations/${id}/pin`)
+
+export type MessageHit = {
+  nodeId: string
+  messageId: string
+  conversationId: string
+  title: string
+  updateAt: number
+  snippet: string
+}
+
+export function searchMessages(conn: Conn, query: string) {
+  const q = new URLSearchParams({ query })
+  return getJson<MessageHit[]>(conn, `/api/conversations/search?${q}`)
+}
+
 // ——— 离线模式：读导入的手机端备份包（走主进程，纯 JS 解析 zip + sqlite）———
 
 type ImportPick = { ok: boolean; canceled?: boolean; path?: string }

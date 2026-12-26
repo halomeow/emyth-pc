@@ -12,7 +12,7 @@ JSON 字段（均为短键，和 Operit2 的 e/i/s/x 习惯一致）：
 |---|---|---|
 | `v` | number | 固定 `1` |
 | `e` | string[] | 1–8 个地址，可写 `192.168.1.23:8080` 或完整 `http://…`；电脑端逐个试，第一个通的就用 |
-| `c` | string | 访问口令（手机端 `webServerAccessPassword`），1–64 字符 |
+| `c` | string | 访问口令（手机端 `webServerAccessPassword`），0–64 字符；手机端没设口令时给空串 |
 | `x` | number | 过期时间，epoch **秒**；默认 `now + 600` |
 | `n` | string? | 设备名，仅用于界面提示（≤40 字） |
 | `i` | string? | 邀请 id，留作以后做「一次一码」审计 |

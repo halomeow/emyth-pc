@@ -100,8 +100,9 @@ export function parsePair(input: string, nowMs = Date.now()): PairResult {
   const p = raw as Record<string, unknown>
 
   if (p.v !== PAIR_VERSION) return { ok: false, code: 'incomplete', error: '连接码内容版本不符' }
-  if (typeof p.c !== 'string' || !p.c || p.c.length > 64) {
-    return { ok: false, code: 'incomplete', error: '连接码里没有访问口令' }
+  // 手机端没设访问口令时，码里的 c 就是空串——不能因此判死，否则局域网无口令场景永远配不上
+  if (typeof p.c !== 'string' || p.c.length > 64) {
+    return { ok: false, code: 'incomplete', error: '连接码里没有口令字段' }
   }
   if (typeof p.x !== 'number' || !Number.isFinite(p.x)) {
     return { ok: false, code: 'incomplete', error: '连接码里没有有效期' }

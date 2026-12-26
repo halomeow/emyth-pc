@@ -7,13 +7,21 @@ import {
   listConversations,
   normalizeBase,
   probe,
+  regenerateAt,
+  renameConversation,
+  searchMessages,
+  selectNode,
   sendText,
+  stopGeneration,
+  pinConversation,
+  watchConversation,
   watchInvalidate,
   xinchaoDrives,
   xinchaoNow,
   offline,
 } from './api'
 import type { Conn, Conversation, ConversationListItem, Drive, ImportStats, Now } from './types'
+import type { MessageHit } from './api'
 import { Markdown } from './md'
 import { parsePair } from './pairing'
 
@@ -76,13 +84,17 @@ export default function App() {
   const [live, setLive] = useState<'open' | 'closed' | 'error' | 'idle'>('idle')
   const [now, setNow] = useState<Now | null>(null)
   const [drives, setDrives] = useState<Drive[]>([])
-  const pollRef = useRef<number | null>(null)
   const [mode, setMode] = useState<'live' | 'offline'>('live')
   const [fresh, setFresh] = useState<string | null>(null)
+  const [streamNonce, setStreamNonce] = useState(0)
   const modeRef = useRef<'live' | 'offline'>('live')
   const [imported, setImported] = useState<{ importedAt: number; stats: ImportStats; source: string } | null>(null)
   const [importBusy, setImportBusy] = useState(false)
   const [pairCode, setPairCode] = useState('')
+  const [searchMode, setSearchMode] = useState<'title' | 'body'>('title')
+  const [hits, setHits] = useState<MessageHit[]>([])
+  const [editingTitle, setEditingTitle] = useState(false)
+  const [titleDraft, setTitleDraft] = useState('')
 
   const persist = useCallback((next: Saved) => {
     setSaved(next)
@@ -280,36 +292,49 @@ export default function App() {
     else setConv(null)
   }, [activeId, loadConv])
 
-  // 发送后：手机在算，轮询直到 isGenerating 落回 false
-  const pollUntilDone = useCallback(
-    (id: string) => {
-      if (pollRef.current) window.clearInterval(pollRef.current)
-      let ticks = 0
-      pollRef.current = window.setInterval(async () => {
-        ticks++
-        if (!conn) return
-        const c = await getConversation(conn, id).catch(() => null)
-        if (c) {
-          setConv(c)
-          if (!c.isGenerating) {
-            window.clearInterval(pollRef.current!)
-            pollRef.current = null
-            setSending(false)
-          }
-        }
-        if (ticks > 120) {
-          window.clearInterval(pollRef.current!)
-          pollRef.current = null
+  // 从正文搜索结果点进来：滚到那条消息
+  useEffect(() => {
+    const id = pendingNode.current
+    if (!conv || !id) return
+    pendingNode.current = null
+    const el = document.querySelector(`[data-node="${id}"]`)
+    el?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }, [conv])
+
+  // 当前会话挂一条 SSE：手机端推 snapshot / node_update / error（ConversationRoutes.kt:330+）
+  useEffect(() => {
+    // 新对话在手机端落库前没有这个 id，先不订阅（否则手机端回 404，订阅直接断掉）
+    if (!conn || modeRef.current === 'offline' || !activeId || fresh === activeId) return
+    const off = watchConversation(
+      conn,
+      activeId,
+      (e) => {
+        if (e.type === 'snapshot') {
+          setConv(e.conversation)
+          setSending(e.conversation.isGenerating)
+        } else if (e.type === 'node_update') {
+          setConv((prev) => {
+            if (!prev || prev.id !== activeId) return prev
+            const nodes = prev.messages.slice()
+            const at = nodes.findIndex((n) => n.id === e.nodeId)
+            if (at >= 0) nodes[at] = e.node
+            else if (e.nodeIndex >= 0 && e.nodeIndex < nodes.length) nodes[e.nodeIndex] = e.node
+            else nodes.push(e.node)
+            return { ...prev, messages: nodes, updateAt: e.updateAt, isGenerating: e.isGenerating }
+          })
+          setSending(e.isGenerating)
+        } else {
+          setNote(`生成出错：${e.message}`)
           setSending(false)
         }
-      }, 1200)
-    },
-    [conn],
-  )
-
-  useEffect(() => () => {
-    if (pollRef.current) window.clearInterval(pollRef.current)
-  }, [])
+      },
+      (st) => {
+        if (st === 'error') setLive('error')
+        else if (st === 'closed') setLive('closed')
+      },
+    )
+    return off
+  }, [conn, activeId, fresh, streamNonce])
 
   // 电脑上开新对话：本地先铸一个 uuid，第一条消息 POST 到 /api/conversations/{uuid}/messages，
   // 手机端 initializeConversation 会用它现建一条会话（ChatService.kt:396-405）——所以电脑聊的
@@ -335,10 +360,84 @@ export default function App() {
       setNote('发送被拒：检查连接或令牌')
       return
     }
-    if (wasFresh) setFresh(null)
-    pollUntilDone(activeId)
-    if (wasFresh) window.setTimeout(() => void refreshList(), 1600)
-  }, [conn, activeId, draft, sending, pollUntilDone, fresh, refreshList])
+    if (wasFresh) {
+      // 手机端已落库：解掉"新对话"标记，重新挂上会话流（拿 snapshot 补回整条会话）
+      setFresh(null)
+      setStreamNonce((n) => n + 1)
+      window.setTimeout(() => void refreshList(), 1200)
+    }
+  }, [conn, activeId, draft, sending, fresh, refreshList])
+
+  const pendingNode = useRef<string | null>(null)
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const runSearch = useCallback(
+    async (q: string) => {
+      if (!conn) return
+      const kw = q.trim()
+      if (!kw) {
+        setHits([])
+        return
+      }
+      try {
+        const r = await searchMessages(conn, kw)
+        setHits(r.slice(0, 40))
+      } catch {
+        setHits([])
+      }
+    },
+    [conn],
+  )
+
+  const stopNow = useCallback(async () => {
+    if (!conn || !activeId) return
+    await stopGeneration(conn, activeId)
+  }, [conn, activeId])
+
+  const againAt = useCallback(
+    async (messageId: string) => {
+      if (!conn || !activeId) return
+      const ok = await regenerateAt(conn, activeId, messageId)
+      if (!ok) setNote('重新生成被拒')
+      else {
+        setSending(true)
+        setNote('')
+      }
+    },
+    [conn, activeId],
+  )
+
+  const beginTitle = useCallback(() => {
+    setTitleDraft(conv?.title || '')
+    setEditingTitle(true)
+  }, [conv?.title])
+
+  const commitTitle = useCallback(async () => {
+    const id = conv?.id
+    const title = titleDraft.trim()
+    setEditingTitle(false)
+    if (!conn || !id || !title || title === conv?.title) return
+    const ok = await renameConversation(conn, id, title)
+    if (!ok) return setNote('改名被拒')
+    setConv((prev) => (prev ? { ...prev, title } : prev))
+    void refreshList()
+  }, [conn, conv?.id, conv?.title, titleDraft, refreshList])
+
+  const togglePin = useCallback(async () => {
+    if (!conn || !conv?.id) return
+    const ok = await pinConversation(conn, conv.id)
+    if (!ok) return setNote('置顶被拒')
+    setConv((prev) => (prev ? { ...prev, isPinned: !prev.isPinned } : prev))
+    void refreshList()
+  }, [conn, conv?.id, refreshList])
+
+  const pickBranch = useCallback(
+    async (nodeId: string, index: number) => {
+      if (!conn || !activeId) return
+      await selectNode(conn, activeId, nodeId, index)
+    },
+    [conn, activeId],
+  )
 
   // 心潮：独立服务，单独地址与令牌
   const pullXinchao = useCallback(async () => {
@@ -361,9 +460,9 @@ export default function App() {
     return conv.messages
       .map((node) => {
         const msg = node.messages[node.selectIndex] ?? node.messages[node.messages.length - 1]
-        return msg ? { nodeId: node.id, msg } : null
+        return msg ? { node, msg } : null
       })
-      .filter(Boolean) as { nodeId: string; msg: Conversation['messages'][number]['messages'][number] }[]
+      .filter(Boolean) as { node: Conversation['messages'][number]; msg: Conversation['messages'][number]['messages'][number] }[]
   }, [conv])
 
   if (!conn && mode === 'live') {
@@ -461,19 +560,58 @@ export default function App() {
         <input
           className="search"
           value={query}
-          placeholder="搜索标题"
+          placeholder={searchMode === 'title' ? '搜索标题' : '搜索正文'}
           onChange={(e) => {
             setQuery(e.target.value)
-            void refreshList(e.target.value)
+            if (searchMode === 'title') {
+              void refreshList(e.target.value)
+            } else if (searchTimer.current) {
+              clearTimeout(searchTimer.current)
+            }
+            if (searchMode === 'body') {
+              searchTimer.current = setTimeout(() => void runSearch(e.target.value), 260)
+            }
           }}
         />
+        <div className="search-modes">
+          <button
+            className={`mode ${searchMode === 'title' ? 'on' : ''}`}
+            onClick={() => setSearchMode('title')}
+          >
+            标题
+          </button>
+          <button
+            className={`mode ${searchMode === 'body' ? 'on' : ''}`}
+            onClick={() => {
+              setSearchMode('body')
+              void runSearch(query)
+            }}
+          >
+            正文
+          </button>
+        </div>
         {mode === 'live' ? (
           <button className="new-chat" onClick={startNew}>
             ＋ 新对话
           </button>
         ) : null}
         <div className="list">
-          {items.map((it) => (
+          {searchMode === 'body'
+            ? hits.map((h) => (
+                <button
+                  key={`${h.conversationId}-${h.messageId}`}
+                  className={`row hit ${h.conversationId === activeId ? 'on' : ''}`}
+                  onClick={() => {
+                    pendingNode.current = h.nodeId
+                    setActiveId(h.conversationId)
+                  }}
+                >
+                  <span className="row-title">{h.title || '未命名'}</span>
+                  <span className="row-meta">{rel(h.updateAt)}</span>
+                  <span className="hit-snippet">{h.snippet}</span>
+                </button>
+              ))
+            : items.map((it) => (
             <button
               key={it.id}
               className={`row ${it.id === activeId ? 'on' : ''}`}
@@ -531,16 +669,67 @@ export default function App() {
         {conv || (fresh && fresh === activeId) ? (
           <>
             <header className="chat-head">
-              <div className="title">{conv?.title || (fresh ? '新对话' : '未命名')}</div>
+              <div className="head-row">
+                {editingTitle ? (
+                  <input
+                    className="title-input"
+                    autoFocus
+                    value={titleDraft}
+                    onChange={(e) => setTitleDraft(e.target.value)}
+                    onBlur={() => void commitTitle()}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void commitTitle()
+                      if (e.key === 'Escape') setEditingTitle(false)
+                    }}
+                  />
+                ) : (
+                  <div className="title" onDoubleClick={() => mode === 'live' && beginTitle()}>
+                    {conv?.title || (fresh ? '新对话' : '未命名')}
+                  </div>
+                )}
+                {conv && mode === 'live' ? (
+                  <div className="head-keys">
+                    <button className="ghost" onClick={beginTitle}>
+                      改名
+                    </button>
+                    <button className="ghost" onClick={() => void togglePin()}>
+                      {conv.isPinned ? '取消置顶' : '置顶'}
+                    </button>
+                  </div>
+                ) : null}
+              </div>
               <div className="sub">
                 {conv?.isGenerating ? '正在生成' : `${rows.length} 段`} ·{' '}
                 {mode === 'offline' ? '备份快照 · 只读' : '手机端计算'}
               </div>
             </header>
             <div className="thread">
-              {rows.map(({ nodeId, msg }) => (
-                <article key={nodeId} className={`msg ${msg.role}`}>
-                  <div className="who">{msg.role === 'user' ? '你' : msg.role === 'assistant' ? '她' : msg.role}</div>
+              {rows.map(({ node, msg }, rowIndex) => (
+                <article key={node.id} data-node={node.id} className={`msg ${msg.role}`}>
+                  <div className="who">
+                    {msg.role === 'user' ? '你' : msg.role === 'assistant' ? '她' : msg.role}
+                    {node.messages.length > 1 ? (
+                      <span className="branches">
+                        <button
+                          className="branch-key"
+                          disabled={mode !== 'live' || node.selectIndex <= 0}
+                          onClick={() => void pickBranch(node.id, node.selectIndex - 1)}
+                        >
+                          ‹
+                        </button>
+                        <span className="branch-num">
+                          {node.selectIndex + 1}/{node.messages.length}
+                        </span>
+                        <button
+                          className="branch-key"
+                          disabled={mode !== 'live' || node.selectIndex >= node.messages.length - 1}
+                          onClick={() => void pickBranch(node.id, node.selectIndex + 1)}
+                        >
+                          ›
+                        </button>
+                      </span>
+                    ) : null}
+                  </div>
                   <div className="body">
                     {msg.parts.map((p, i) => {
                       if (p.type === 'text') return <Markdown key={i} text={String(p.text ?? '')} />
@@ -555,6 +744,11 @@ export default function App() {
                         )
                       return null
                     })}
+                    {mode === 'live' && msg.role === 'assistant' && rowIndex === rows.length - 1 && !conv?.isGenerating ? (
+                      <button className="again" onClick={() => void againAt(msg.id)}>
+                        再来一次
+                      </button>
+                    ) : null}
                   </div>
                 </article>
               ))}
@@ -578,13 +772,19 @@ export default function App() {
                   }
                 }}
               />
-              <button
-                className="primary"
-                disabled={mode === 'offline' || sending || !draft.trim()}
-                onClick={() => void doSend()}
-              >
-                {sending ? '等她说…' : '寄出'}
-              </button>
+              {sending ? (
+                <button className="ghost stop" onClick={() => void stopNow()}>
+                  停下
+                </button>
+              ) : (
+                <button
+                  className="primary"
+                  disabled={mode === 'offline' || !draft.trim()}
+                  onClick={() => void doSend()}
+                >
+                  寄出
+                </button>
+              )}
             </div>
           </>
         ) : (
