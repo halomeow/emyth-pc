@@ -2413,3 +2413,5 @@ button {
 }
 
 .quick-row { display:flex; gap:16px; flex-wrap:wrap; padding-bottom:2px; }
+
+.move-row { padding-top: 8px; }

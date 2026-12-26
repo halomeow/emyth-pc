@@ -22,6 +22,7 @@ import {
   regenerateTitle,
   getQuickMessages,
   getAssistants,
+  moveConversation,
   saveText,
   toggleNodeFavorite,
   toolApproval,
@@ -182,6 +183,7 @@ export default function App() {
     | 'speech'
   >('home')
   // 手机上的 AI 点了电脑的歌：指令落在这里，顺手把界面翻到唱片页
+  const [moving, setMoving] = useState<{ id: string; name: string }[] | null>(null)
   const [quick, setQuick] = useState<{ id: string; title: string; content: string }[]>([])
   const [musicCmd, setMusicCmd] = useState<{ kind: 'play' | 'pause' | 'stop'; id?: string; title?: string; n: number } | null>(null)
   const searchRef = useRef<HTMLInputElement | null>(null)
@@ -1160,8 +1162,47 @@ export default function App() {
                     <button className="ghost" onClick={() => void togglePin()}>
                       {conv.isPinned ? '取消置顶' : '置顶'}
                     </button>
+                    <button
+                      className="ghost"
+                      title="把这段对话挪到另一位伴生名下"
+                      onClick={() => {
+                        if (!conn) return
+                        if (moving) return setMoving(null)
+                        void getAssistants(conn).then((list) => setMoving(list.map((a) => ({ id: a.id, name: a.name }))))
+                      }}
+                    >
+                      换助手
+                    </button>
                     <button className="ghost" onClick={() => void exportConv()}>
                       导出
+                    </button>
+                  </div>
+                ) : null}
+                {moving ? (
+                  <div className="quick-row move-row">
+                    {moving.map((a) => (
+                      <button
+                        key={a.id}
+                        className="ghost tiny"
+                        disabled={a.name === assistant?.name}
+                        onClick={() => {
+                          if (!conn || !conv) return
+                          void moveConversation(conn, conv.id, a.id).then((ok) => {
+                            setMoving(null)
+                            setNote(ok ? `挪到「${a.name}」名下了` : '挪不过去')
+                            if (ok) {
+                              setStreamNonce((n) => n + 1)
+                              void refreshList()
+                              void loadAssistant(conn)
+                            }
+                          })
+                        }}
+                      >
+                        {a.name}
+                      </button>
+                    ))}
+                    <button className="ghost tiny" onClick={() => setMoving(null)}>
+                      算了
                     </button>
                   </div>
                 ) : null}

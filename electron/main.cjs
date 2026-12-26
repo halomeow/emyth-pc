@@ -84,6 +84,7 @@ app.whenReady().then(async () => {
   registerMediaProtocol()
   createWindow()
   void startMcp()
+  setupUpdates()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
@@ -328,6 +329,35 @@ ipcMain.handle('silk:mcp:info', async () => ({
   token: mcpState.token,
   error: mcpState.error,
 }))
+
+// ——— 增量更新：只在装好的包里、且配了更新地址时才动 ———
+// 私有仓直接拉 latest.yml 要鉴权，所以走「自己指定一个 generic 源」：
+// 把 electron-builder 出的 latest.yml / .exe / .blockmap 放到能被匿名读的地方，
+// 用 SILVERMINT_UPDATE_URL 指过去。没配就不检查，开发时也不会弹。
+function setupUpdates() {
+  const feed = process.env.SILVERMINT_UPDATE_URL
+  if (!app.isPackaged || !feed) return
+  try {
+    const { autoUpdater } = require('electron-updater')
+    autoUpdater.setFeedURL({ provider: 'generic', url: feed })
+    autoUpdater.autoDownload = true
+    autoUpdater.on('error', (e) => console.log('[update] ' + e))
+    autoUpdater.on('update-downloaded', async (info) => {
+      const r = await dialog.showMessageBox({
+        type: 'info',
+        message: `Silvermint ${info.version} 已经下好了`,
+        detail: '只下了变过的那几块，重启就换成新版。',
+        buttons: ['现在重启', '下次再说'],
+        defaultId: 0,
+        cancelId: 1,
+      })
+      if (r.response === 0) autoUpdater.quitAndInstall()
+    })
+    autoUpdater.checkForUpdates().catch((e) => console.log('[update] ' + e))
+  } catch (e) {
+    console.log('[update] 没装上 electron-updater：' + e)
+  }
+}
 
 /** 给渲染进程用的 silkmedia URL（preload 里也拼一份，主进程这份留给日志/调试） */
 function mediaUrl(file) {
